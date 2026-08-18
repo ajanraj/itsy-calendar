@@ -31,6 +31,7 @@ Item {
   property var pendingDelete: null
   property var agendaContextOccurrence: null
   property string pendingShortcut: ""
+  property bool deleteRunning: false
   property string repeatDigits: ""
   property string errorMessage: ""
   property double hiddenSince: 0
@@ -42,6 +43,7 @@ Item {
   readonly property int rowCount: previewRows >= 6 ? previewRows : Math.max(6, Math.min(10, Number(settings.calendarRows || 6)))
   readonly property var gridDays: CalendarLogic.continuousGrid(viewYear, viewMonth, rowCount, firstWeekday, selectedKey, CalendarLogic.dateKey(today))
   readonly property var agenda: service ? CalendarLogic.agendaDays(service.visibleOccurrences, selectedKey, Number(settings.agendaDays || 0), settings.showEmptyDays === true, service.calendars) : []
+  readonly property var agendaRows: CalendarLogic.flattenAgenda(agenda)
   readonly property var targetScreen: {
     var screens = Quickshell.screens || []
     for (var i = 0; i < screens.length; i++) if (String(screens[i].name || "") === targetScreenName) return screens[i]
@@ -58,13 +60,18 @@ Item {
     try { return JSON.parse(String(payloadJson)) || {} } catch (error) { return {} }
   }
 
+  function rebuildAgendaModel() {
+    agendaModel.clear()
+    for (var i = 0; i < agendaRows.length; i++) agendaModel.append(agendaRows[i])
+  }
+
   function open(payloadJson) {
     var payload = payloadObject(payloadJson)
     if (!pinned && payload.screen) targetScreenName = String(payload.screen)
     if (!pinned && Number(payload.anchorX) >= 0) anchorX = Number(payload.anchorX)
     if (!pinned && Number(payload.anchorY) >= 0) anchorY = Number(payload.anchorY)
-    if (payload.date && CalendarLogic.parseDateKey(payload.date)) selectDate(payload.date, true)
-    if (hiddenSince > 0 && Date.now() - hiddenSince >= 600000) goToday()
+    var openingKey = CalendarLogic.openingDate(CalendarLogic.dateKey(new Date()), hiddenSince, Date.now(), payload.date, selectedKey)
+    if (openingKey !== selectedKey || (payload.date && CalendarLogic.parseDateKey(payload.date))) selectDate(openingKey, true)
     opened = true
     hiddenSince = 0
     mode = payload.mode === "context" ? "context" : "calendar"
@@ -142,8 +149,7 @@ Item {
   }
 
   function moveMonths(delta) {
-    var date = CalendarLogic.parseDateKey(selectedKey) || new Date()
-    selectDate(CalendarLogic.dateKey(CalendarLogic.addMonths(date, delta * repeatCount())), true)
+    selectDate(CalendarLogic.monthNavigationTarget(viewYear, viewMonth, delta * repeatCount(), today), true)
   }
 
   function changeRows(delta) {
@@ -216,8 +222,7 @@ Item {
   }
 
   function showCreate() {
-    var writable = service ? service.calendars.filter(function(calendar) { return calendar.writable === true }) : []
-    if (!writable.length || !settings.creationCalendar) { errorMessage = "Choose a writable Creation Calendar in Settings."; errorDialog.opened = true; return }
+    if (!service || !CalendarLogic.isWritableCalendar(service.calendars, settings.creationCalendar)) { errorMessage = "Choose a current writable Creation Calendar in Settings before creating an event."; errorDialog.opened = true; return }
     var selected = CalendarLogic.parseDateKey(selectedKey) || new Date()
     var current = new Date()
     var defaults = CalendarLogic.creationDefaults(CalendarLogic.dateKey(selected), current)
@@ -250,6 +255,7 @@ Item {
   function saveCreatedEvent() {
     var title = createTitle.text.trim()
     if (!title) return
+    if (!service || !CalendarLogic.isWritableCalendar(service.calendars, createCalendar.value)) { errorMessage = "The selected Creation Calendar is no longer writable or available. Choose another calendar in Settings."; errorDialog.opened = true; return }
     var start, end
     if (createAllDay.checked) {
       var startDate = String(createStart.text).slice(0, 10), endDate = String(createEnd.text).slice(0, 10)
@@ -336,15 +342,29 @@ Item {
   function askDeleteFuture(occurrence) { pendingDelete = occurrence; confirmDialog.deleteScope = "future"; confirmDialog.confirmText = "Delete Future"; confirmDialog.message = "Delete this and all future occurrences of “" + occurrence.title + "”?"; confirmDialog.opened = true }
   function deletePending(scope) {
     var item = pendingDelete
-    if (!item || !service) return
-    service.applyMutation({ type: "delete", calendarId: item.calendarId, itemId: item.itemId, uid: item.uid, recurrenceId: item.recurrenceId || null, scope: scope || "occurrence" })
-    pendingDelete = null; confirmDialog.opened = false; mode = "calendar"
+    if (!item || !service || deleteRunning) return
+    deleteRunning = true
+    service.applyMutation({ type: "delete", calendarId: item.calendarId, itemId: item.itemId, uid: item.uid, recurrenceId: item.recurrenceId || null, scope: scope || "occurrence" }, function(ok, data, message) {
+      root.deleteRunning = false
+      if (ok) {
+        root.pendingDelete = null
+        root.mode = "calendar"
+        keyScope.forceActiveFocus()
+      } else {
+        root.errorMessage = message || "Calendar Engine refused to delete this event."
+        errorDialog.opened = true
+      }
+    })
   }
 
   Connections {
     target: root.service
     function onShowDateRequested(dateKey) { root.selectDate(dateKey, true) }
   }
+
+  ListModel { id: agendaModel; dynamicRoles: true }
+  onAgendaRowsChanged: rebuildAgendaModel()
+  Component.onCompleted: rebuildAgendaModel()
 
   Timer { id: repeatExpiry; interval: 3000; onTriggered: root.repeatDigits = "" }
   SystemClock {
@@ -539,50 +559,57 @@ Item {
               }
               Text { visible: root.service && root.service.syncRunning && root.service.syncUserVisible; text: "Syncing…"; color: Util.alpha(Color.foreground, 0.65) }
 
-              QQC.ScrollView {
+              ListView {
+                id: agendaList
                 width: parent.width
-                implicitHeight: Math.min(Style.space(265), agendaColumn.implicitHeight)
-                visible: root.agenda.length > 0
+                implicitHeight: Math.min(Style.space(265), contentHeight)
+                height: implicitHeight
+                visible: count > 0
                 clip: true
-                QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff
-                Column {
-                  id: agendaColumn
-                  width: parent.width
-                  Repeater {
-                    model: root.agenda
-                    Column {
-                      id: agendaGroup
-                      required property var modelData
-                      width: agendaColumn.width
-                      Text {
-                        width: parent.width; topPadding: Style.space(8); bottomPadding: Style.space(4)
-                        text: modelData.key === CalendarLogic.dateKey(root.today) ? "TODAY" : (modelData.key === CalendarLogic.dateKey(CalendarLogic.addDays(root.today, 1)) ? "TOMORROW" : Qt.formatDate(modelData.date, "dddd d MMMM").toUpperCase())
-                        color: Util.alpha(Color.foreground, 0.62); font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true
-                      }
-                      Text { visible: modelData.occurrences.length === 0; text: "—"; color: Util.alpha(Color.foreground, 0.45) }
-                      Repeater {
-                        model: parent.modelData.occurrences
-                        AgendaRow {
-                          required property var modelData
-                          width: agendaColumn.width
-                          occurrence: modelData
-                          calendarColor: root.calendarColor(modelData.calendarId)
-                          showLocation: root.settings.showLocations === true
-                          keepJoinAfterEnd: root.settings.keepMeetingJoinAfterEnd === true
-                          showDetailOnHover: root.settings.detailOnHover === true
-                          participation: CalendarLogic.participationState(modelData, root.settings.myCalendarEmails)
-                          now: root.today
-                          onOpened: root.showDetails(modelData)
-                          onDoubleClicked: if (root.service) root.service.openExternal(agendaGroup.modelData.key, modelData)
-                          onJoinRequested: link => root.service.openMeeting(link)
-                          onContextRequested: {
-                            root.agendaContextOccurrence = modelData
-                            agendaMenu.popup()
-                          }
-                          onHoverChanged: function(hovered) { root.hoverOccurrence = hovered ? modelData : null }
-                        }
-                      }
+                reuseItems: true
+                model: agendaModel
+                section.property: "section"
+                section.criteria: ViewSection.FullString
+                section.labelPositioning: ViewSection.InlineLabels | ViewSection.CurrentLabelAtStart
+                section.delegate: Rectangle {
+                  required property string section
+                  width: agendaList.width
+                  height: heading.implicitHeight + Style.space(12)
+                  color: Color.popups.background
+                  z: 2
+                  Text {
+                    id: heading
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                    text: parent.section === CalendarLogic.dateKey(root.today) ? "TODAY" : (parent.section === CalendarLogic.dateKey(CalendarLogic.addDays(root.today, 1)) ? "TOMORROW" : Qt.formatDate(CalendarLogic.parseDateKey(parent.section), "dddd d MMMM").toUpperCase())
+                    color: Util.alpha(Color.foreground, 0.62); font.family: Style.font.family; font.pixelSize: Style.font.caption; font.bold: true
+                  }
+                }
+                delegate: Item {
+                  id: agendaDelegate
+                  required property string key
+                  required property var occurrence
+                  width: agendaList.width
+                  height: occurrence ? row.implicitHeight : Style.space(24)
+                  Text { visible: !agendaDelegate.occurrence; anchors.verticalCenter: parent.verticalCenter; text: "—"; color: Util.alpha(Color.foreground, 0.45) }
+                  AgendaRow {
+                    id: row
+                    visible: !!agendaDelegate.occurrence
+                    width: parent.width
+                    occurrence: agendaDelegate.occurrence || ({ start: { kind: "date", value: agendaDelegate.key }, end: { kind: "date", value: agendaDelegate.key }, attendees: [] })
+                    calendarColor: root.calendarColor(occurrence.calendarId)
+                    showLocation: root.settings.showLocations === true
+                    keepJoinAfterEnd: root.settings.keepMeetingJoinAfterEnd === true
+                    showDetailOnHover: root.settings.detailOnHover === true
+                    participation: CalendarLogic.participationState(occurrence, root.settings.myCalendarEmails)
+                    now: root.today
+                    onOpened: root.showDetails(agendaDelegate.occurrence)
+                    onDoubleClicked: if (root.service) root.service.openExternal(agendaDelegate.key, agendaDelegate.occurrence)
+                    onJoinRequested: link => root.service.openMeeting(link)
+                    onContextRequested: {
+                      root.agendaContextOccurrence = agendaDelegate.occurrence
+                      agendaMenu.popup()
                     }
+                    onHoverChanged: function(hovered) { root.hoverOccurrence = hovered ? agendaDelegate.occurrence : null }
                   }
                 }
               }
@@ -611,11 +638,11 @@ Item {
                 width: parent.width
                 Button { text: "Open in Calendar"; visible: !!root.settings.externalCalendar; focusable: true; onClicked: root.service.openExternal(root.selectedKey, root.detailOccurrence) }
                 Item { Layout.fillWidth: true }
-                Button { text: "Delete"; visible: root.detailOccurrence && root.detailOccurrence.sourceWritable === true; focusable: true; onClicked: root.askDelete(root.detailOccurrence) }
+                Button { text: root.deleteRunning ? "Deleting…" : "Delete"; visible: root.detailOccurrence && root.detailOccurrence.sourceWritable === true; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDelete(root.detailOccurrence) }
               }
               Button { text: "Join Meeting"; visible: root.detailOccurrence && MeetingLogic.joinState(root.detailOccurrence, root.today, root.settings.keepMeetingJoinAfterEnd === true).visible; enabled: root.detailOccurrence && MeetingLogic.joinState(root.detailOccurrence, root.today, root.settings.keepMeetingJoinAfterEnd === true).enabled; focusable: true; onClicked: root.service.openMeeting(MeetingLogic.meetingLink(root.detailOccurrence)) }
               Button { text: "Copy"; focusable: true; onClicked: root.copyDetails() }
-              Button { text: "Delete this and future occurrences"; visible: root.detailOccurrence && root.detailOccurrence.sourceWritable === true && root.detailOccurrence.recurrenceId; focusable: true; onClicked: root.askDeleteFuture(root.detailOccurrence) }
+              Button { text: "Delete this and future occurrences"; visible: root.detailOccurrence && root.detailOccurrence.sourceWritable === true && root.detailOccurrence.recurrenceId; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDeleteFuture(root.detailOccurrence) }
             }
           }
 
@@ -755,7 +782,7 @@ Item {
             onTriggered: if (root.agendaContextOccurrence && root.service) root.service.openExternal(CalendarLogic.occurrenceStartKey(root.agendaContextOccurrence), root.agendaContextOccurrence)
           }
           QQC.MenuItem { text: "Copy"; onTriggered: root.copyOccurrence(root.agendaContextOccurrence) }
-          QQC.MenuItem { text: "Delete…"; visible: root.agendaContextOccurrence && root.agendaContextOccurrence.sourceWritable === true; onTriggered: root.askDelete(root.agendaContextOccurrence) }
+          QQC.MenuItem { text: "Delete…"; visible: root.agendaContextOccurrence && root.agendaContextOccurrence.sourceWritable === true; enabled: !root.deleteRunning; onTriggered: root.askDelete(root.agendaContextOccurrence) }
           onClosed: root.agendaContextOccurrence = null
         }
 

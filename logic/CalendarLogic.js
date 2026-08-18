@@ -116,6 +116,37 @@ function participatingOccurrences(occurrences, myEmails) {
   })
 }
 
+function openingDate(todayKey, hiddenSince, nowMs, payloadDate, selectedKey) {
+  if (parseDateKey(payloadDate)) return payloadDate
+  if (Number(hiddenSince) > 0 && Number(nowMs) - Number(hiddenSince) >= 600000) return todayKey
+  return parseDateKey(selectedKey) ? selectedKey : todayKey
+}
+
+function monthNavigationTarget(viewYear, viewMonth, monthDelta, today) {
+  var target = new Date(Number(viewYear), Number(viewMonth) + Number(monthDelta), 1, 12, 0, 0, 0)
+  var instant = today instanceof Date ? today : new Date(today)
+  if (!isNaN(instant.getTime()) && target.getFullYear() === instant.getFullYear() && target.getMonth() === instant.getMonth()) return dateKey(instant)
+  return dateKey(target)
+}
+
+function flattenAgenda(groups) {
+  var rows = []
+  ;(Array.isArray(groups) ? groups : []).forEach(function(group) {
+    if (!group || !group.key) return
+    var items = Array.isArray(group.occurrences) ? group.occurrences : []
+    if (!items.length) rows.push({ section: group.key, key: group.key, occurrence: null })
+    else items.forEach(function(occurrence) { rows.push({ section: group.key, key: group.key, occurrence: occurrence }) })
+  })
+  return rows
+}
+
+function isWritableCalendar(calendars, calendarId) {
+  var wanted = String(calendarId || "")
+  return wanted !== "" && (Array.isArray(calendars) ? calendars : []).some(function(calendar) {
+    return calendar && calendar.writable === true && String(calendar.calendarId || "") === wanted
+  })
+}
+
 function startOfWeek(date, firstWeekday) {
   var day = date.getDay()
   var delta = (day - firstWeekday + 7) % 7
@@ -239,6 +270,10 @@ if (typeof module !== "undefined") module.exports = {
   normalizeEmailList: normalizeEmailList,
   participationState: participationState,
   participatingOccurrences: participatingOccurrences,
+  openingDate: openingDate,
+  monthNavigationTarget: monthNavigationTarget,
+  flattenAgenda: flattenAgenda,
+  isWritableCalendar: isWritableCalendar,
   startOfWeek: startOfWeek,
   continuousGrid: continuousGrid,
   isoWeek: isoWeek,

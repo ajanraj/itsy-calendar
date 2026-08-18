@@ -41,4 +41,13 @@ TestCase {
     verify(MeetingLogic.firstMatch("Join https://agency.zoomgov.com/j/123") !== "")
     verify(MeetingLogic.firstMatch("Call facetime://person@example.com") !== "")
   }
+
+  function test_nativeAndPinnedProviderLinks() {
+    compare(MeetingLogic.firstMatch("zoommtg://zoom.us/join?confno=1"), "zoommtg://zoom.us/join?confno=1")
+    compare(MeetingLogic.firstMatch("msteams://teams.microsoft.com/l/meetup-join/abc"), "msteams://teams.microsoft.com/l/meetup-join/abc")
+    compare(MeetingLogic.firstMatch("chime://meeting/abc"), "chime://meeting/abc")
+    compare(MeetingLogic.firstMatch("https://facetime.apple.com/join#abc"), "https://facetime.apple.com/join#abc")
+    compare(MeetingLogic.firstMatch("https://vk.com/call/join/abc"), "https://vk.com/call/join/abc")
+    compare(MeetingLogic.firstMatch("https://vk.com/calls/legacy"), "")
+  }
 }

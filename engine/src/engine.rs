@@ -629,6 +629,47 @@ mod tests {
     }
 
     #[test]
+    fn floating_create_snapshot_roundtrip_ignores_input_offset() {
+        let (_guard, root, calendar) = calendar_store();
+        let event = CreateEvent {
+            title: "Floating".into(),
+            start: CalendarValue::DateTime {
+                value: "2026-08-18T09:00:00+05:30".into(),
+                tzid: None,
+            },
+            end: CalendarValue::DateTime {
+                value: "2026-08-18T10:00:00+05:30".into(),
+                tzid: None,
+            },
+            location: String::new(),
+            url: None,
+            notes: String::new(),
+            recurrence: None,
+            alarm_minutes_before: None,
+        };
+        apply(
+            std::slice::from_ref(&root),
+            Mutation::Create {
+                calendar_id: calendar.calendar_id,
+                event,
+            },
+        )
+        .unwrap();
+        let data = snapshot(
+            &[root],
+            None,
+            "2026-08-17T00:00:00Z".parse().unwrap(),
+            "2026-08-20T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            data["occurrences"][0]["start"]["value"],
+            "2026-08-18T09:00:00"
+        );
+        assert!(data["occurrences"][0]["start"]["tzid"].is_null());
+    }
+
+    #[test]
     fn recurring_mutations_preserve_unknown_data() {
         let (_guard, root, calendar) = calendar_store();
         let path = calendar.path.join("unknown.ics");

@@ -78,6 +78,9 @@ restore_owned_engine_mode=600
 restore_owned_uri_exists=false
 restore_owned_uri_backup=''
 restore_owned_uri_mode=600
+restore_owned_journal_exists=false
+restore_owned_journal_backup=''
+restore_owned_journal_mode=600
 restore_expected_shell=''
 restore_expected_bindings=''
 restore_expected_fragment=''
@@ -85,6 +88,11 @@ restore_expected_engine=''
 restore_expected_uri_desktop=''
 restore_expected_uri_default=''
 restore_expected_uri_set=0
+restore_expected_journal=''
+restore_before_uri_default=''
+restore_backup_dir=''
+restore_original_journal_status=''
+journal_recovery_dir=''
 shortcut_transaction_active=0
 shortcut_rollback_active=0
 shortcut_old_chord=''
@@ -250,23 +258,31 @@ restore_snapshot_cas() {
   local path=$1 expected=$2 before_exists=$3 before_backup=$4 before_mode=$5
   local current
   current=$(current_hash_or_absent "$path")
-  [[ $current == "$expected" ]] ||
+  if [[ $current != "$expected" ]]; then
     die "refusing to restore edited state: $path (expected $expected, found $current)"
+    return 1
+  fi
   if [[ $before_exists == true ]]; then
-    is_regular_file "$before_backup" || die "missing journal backup: $before_backup"
-    atomic_copy "$before_backup" "$path" "$before_mode"
+    if ! is_regular_file "$before_backup"; then
+      die "missing journal backup: $before_backup"
+      return 1
+    fi
+    atomic_copy "$before_backup" "$path" "$before_mode" || return 1
   else
-    remove_regular_file "$path"
+    remove_regular_file "$path" || return 1
   fi
 }
 
 restore_snapshot_unchecked() {
   local path=$1 before_exists=$2 before_backup=$3 before_mode=$4
   if [[ $before_exists == true ]]; then
-    is_regular_file "$before_backup" || die "missing journal backup: $before_backup"
-    atomic_copy "$before_backup" "$path" "$before_mode"
+    if ! is_regular_file "$before_backup"; then
+      die "missing journal backup: $before_backup"
+      return 1
+    fi
+    atomic_copy "$before_backup" "$path" "$before_mode" || return 1
   else
-    remove_regular_file "$path"
+    remove_regular_file "$path" || return 1
   fi
 }
 
@@ -339,6 +355,8 @@ write_journal() {
     --arg uri_desktop_before_backup "$uri_desktop_before_backup" \
     --arg uri_desktop_before_mode "$uri_desktop_before_mode" \
     --argjson uri_desktop_before_exists "$uri_desktop_before_exists" \
+    --arg restore_kind "$restore_kind" \
+    --arg restore_backup_dir "$restore_backup_dir" \
     '{
       version: 1,
       pluginId: $plugin,
@@ -382,7 +400,8 @@ write_journal() {
         beforeDefault: $uri_before_default,
         ownedDefault: $uri_owned_default,
         desktop: {before: {exists: $uri_desktop_before_exists, sha256: $uri_desktop_before_hash, backup: $uri_desktop_before_backup, mode: $uri_desktop_before_mode}, ownedSha256: $uri_desktop_owned_hash}
-      }
+      },
+      recovery: (if $status == "recovery-required" then {operation: $restore_kind, backupDir: $restore_backup_dir} else null end)
     }' >"$temp"
   chmod 600 -- "$temp"
   mv -f -- "$temp" "$journal_path"
@@ -458,6 +477,7 @@ load_journal() {
   uri_desktop_before_backup=$(jq -r '.uri.desktop.before.backup // empty' "$journal_path")
   uri_desktop_before_mode=$(jq -r '.uri.desktop.before.mode // "600"' "$journal_path")
   uri_desktop_owned_hash=$(jq -r '.uri.desktop.ownedSha256 // empty' "$journal_path")
+  journal_recovery_dir=$(jq -r '.recovery.backupDir // empty' "$journal_path")
 
   for value in "$shell_before_exists" "$bindings_before_exists" "$fragment_before_exists" "$engine_before_exists" "$uri_enabled" "$uri_desktop_before_exists" "$shell_user_changed" "$shell_center_anchor_changed"; do
     valid_bool "$value" || die "invalid boolean in setup journal"
@@ -483,6 +503,10 @@ load_journal() {
   [[ -z $fragment_before_backup || -f $fragment_before_backup ]] || die "missing fragment journal backup"
   [[ -z $engine_before_backup || -f $engine_before_backup ]] || die "missing engine journal backup"
   [[ -z $uri_desktop_before_backup || -f $uri_desktop_before_backup ]] || die "missing URI journal backup"
+  if [[ $journal_status == recovery-required ]]; then
+    [[ -n $journal_recovery_dir && $journal_recovery_dir == "$backup_dir/"* && -d $journal_recovery_dir ]] ||
+      die "recovery journal is missing its retained rollback backup"
+  fi
 }
 
 setup_source_file() {
@@ -1196,6 +1220,138 @@ compare_engine_owned() {
     die "Calendar Engine was edited or replaced after setup (expected $engine_owned_hash, found $current)"
 }
 
+restore_transaction_snapshot() {
+  local path=$1 backup=$2 prefix=$3 current
+  snapshot_file "$path" "$backup"
+  printf -v "restore_owned_${prefix}_exists" '%s' "$SNAP_EXISTS"
+  printf -v "restore_owned_${prefix}_backup" '%s' "$SNAP_BACKUP"
+  printf -v "restore_owned_${prefix}_mode" '%s' "$SNAP_MODE"
+  current=$(current_hash_or_absent "$path")
+  if [[ $prefix == uri ]]; then
+    restore_expected_uri_desktop=$current
+  else
+    printf -v "restore_expected_${prefix}" '%s' "$current"
+  fi
+}
+
+begin_restore_transaction() {
+  restore_kind=$1
+  restore_original_journal_status=$journal_status
+  restore_backup_dir="$backup_dir/restore-$BASHPID"
+  [[ ! -e $restore_backup_dir && ! -L $restore_backup_dir ]] ||
+    die "a previous restore transaction is still present: $restore_backup_dir"
+  mkdir_private "$restore_backup_dir"
+  restore_snapshot_initializing=1
+  restore_transaction_snapshot "$shell_config_path" "$restore_backup_dir/shell.before" shell
+  restore_transaction_snapshot "$bindings_path" "$restore_backup_dir/bindings.before" bindings
+  restore_transaction_snapshot "$binding_fragment_path" "$restore_backup_dir/fragment.before" fragment
+  restore_transaction_snapshot "$engine_path" "$restore_backup_dir/engine.before" engine
+  restore_transaction_snapshot "$journal_path" "$restore_backup_dir/journal.before" journal
+  restore_owned_uri_exists=false
+  restore_owned_uri_backup=''
+  restore_owned_uri_mode=600
+  restore_expected_uri_desktop=''
+  restore_expected_uri_default=''
+  restore_expected_uri_set=0
+  restore_before_uri_default=''
+  if [[ $uri_enabled == true ]]; then
+    restore_transaction_snapshot "$uri_desktop_path" "$restore_backup_dir/uri-desktop.before" uri
+    restore_before_uri_default=$(query_uri_default)
+    restore_expected_uri_default=$restore_before_uri_default
+    restore_expected_uri_set=1
+  fi
+  restore_snapshot_initializing=0
+  restore_transaction_active=1
+}
+
+restore_transaction_mark() {
+  local target=$1 path
+  case $target in
+    shell) path=$shell_config_path ;;
+    bindings) path=$bindings_path ;;
+    fragment) path=$binding_fragment_path ;;
+    engine) path=$engine_path ;;
+    journal) path=$journal_path ;;
+    uri)
+      restore_expected_uri_desktop=$(current_hash_or_absent "$uri_desktop_path")
+      restore_expected_uri_default=$(query_uri_default)
+      restore_expected_uri_set=1
+      return 0
+      ;;
+    *) die "unknown restore transaction target: $target" ;;
+  esac
+  printf -v "restore_expected_${target}" '%s' "$(current_hash_or_absent "$path")"
+}
+
+restore_transaction_inject() {
+  local boundary=$1
+  [[ ${ITSY_CALENDAR_FAIL_AFTER:-} == "$boundary" ]] || return 0
+  die "injected restore failure after $boundary mutation"
+}
+
+restore_transaction_file() {
+  local path=$1 expected=$2 exists=$3 backup=$4 mode=$5
+  restore_snapshot_cas "$path" "$expected" "$exists" "$backup" "$mode"
+}
+
+restore_transaction_uri() {
+  [[ $uri_enabled == true ]] || return 0
+  local current
+  current=$(query_uri_default)
+  [[ $current == "$restore_expected_uri_default" ]] ||
+    die "cannot roll back an edited URI handler (expected ${restore_expected_uri_default:-none}, found ${current:-none})"
+  if [[ $current != "$restore_before_uri_default" ]]; then
+    if [[ -n $restore_before_uri_default ]]; then
+      xdg-mime default "$restore_before_uri_default" "x-scheme-handler/$URI_SCHEME" ||
+        die "could not roll back the URI handler"
+      [[ $(query_uri_default) == "$restore_before_uri_default" ]] || die "URI handler rollback was not accepted"
+    else
+      clear_uri_default_from_mimeapps
+      [[ -z $(query_uri_default) ]] || die "could not clear the URI handler during rollback"
+    fi
+  fi
+  restore_transaction_file "$uri_desktop_path" "$restore_expected_uri_desktop" \
+    "$restore_owned_uri_exists" "$restore_owned_uri_backup" "$restore_owned_uri_mode"
+}
+
+rollback_restore_transaction() {
+  local reason=${1:-1} failed=0 journal_failed=0
+  (( restore_rollback_active )) && return 0
+  restore_rollback_active=1
+  restore_transaction_active=0
+  warn "$restore_kind failed; attempting compare-and-swap rollback"
+  if ! restore_transaction_file "$shell_config_path" "$restore_expected_shell" \
+    "$restore_owned_shell_exists" "$restore_owned_shell_backup" "$restore_owned_shell_mode"; then failed=1; fi
+  if ! restore_transaction_file "$bindings_path" "$restore_expected_bindings" \
+    "$restore_owned_bindings_exists" "$restore_owned_bindings_backup" "$restore_owned_bindings_mode"; then failed=1; fi
+  if ! restore_transaction_file "$binding_fragment_path" "$restore_expected_fragment" \
+    "$restore_owned_fragment_exists" "$restore_owned_fragment_backup" "$restore_owned_fragment_mode"; then failed=1; fi
+  if ! restore_transaction_uri; then failed=1; fi
+  if ! restore_transaction_file "$engine_path" "$restore_expected_engine" \
+    "$restore_owned_engine_exists" "$restore_owned_engine_backup" "$restore_owned_engine_mode"; then failed=1; fi
+  if ! restore_transaction_file "$journal_path" "$restore_expected_journal" \
+    "$restore_owned_journal_exists" "$restore_owned_journal_backup" "$restore_owned_journal_mode"; then
+    failed=1
+    journal_failed=1
+  fi
+  if (( failed )); then
+    local current_journal
+    current_journal=$(current_hash_or_absent "$journal_path")
+    if (( ! journal_failed )) || [[ $current_journal == "$restore_expected_journal" ]]; then
+      journal_status=recovery-required
+      write_journal recovery-required || warn "could not persist recovery-required journal status"
+    else
+      warn "rollback could not safely update the edited setup journal"
+    fi
+    warn "rollback was incomplete; inspect $journal_path and $restore_backup_dir"
+  else
+    rm -rf -- "$restore_backup_dir"
+    restore_backup_dir=''
+    restore_kind=''
+  fi
+  return "$reason"
+}
+
 rollback_install() {
   local reason=${1:-1}
   (( rollback_active )) && return 0
@@ -1265,6 +1421,11 @@ handle_setup_error() {
     snapshot_initializing=0
     rm -rf -- "$backup_dir"
     rmdir -- "$state_dir" 2>/dev/null || true
+  elif [[ $BASHPID == "$main_bash_pid" ]] && (( restore_snapshot_initializing )); then
+    restore_snapshot_initializing=0
+    rm -rf -- "$restore_backup_dir"
+  elif [[ $BASHPID == "$main_bash_pid" ]] && (( restore_transaction_active )) && (( ! restore_rollback_active )); then
+    rollback_restore_transaction "$status" || true
   elif [[ $BASHPID == "$main_bash_pid" ]] && (( shortcut_transaction_active )) && (( ! shortcut_rollback_active )); then
     rollback_shortcut "$status" || true
   elif [[ $BASHPID == "$main_bash_pid" ]] && (( transaction_active )) && (( ! rollback_active )); then
@@ -1453,6 +1614,7 @@ perform_install_engine_only() {
 preflight_restore() {
   local check_engine=${1:-true}
   [[ $journal_status != recovery-required && $journal_status != installing ]] || die "setup journal requires manual recovery"
+  [[ ! -L $shell_config_path ]] || die "refusing to restore symlinked shell config: $shell_config_path"
   if [[ $journal_status == engine-only ]]; then
     if [[ $check_engine == true ]]; then
       compare_engine_owned
@@ -1488,21 +1650,33 @@ perform_disable() {
   if [[ $(current_hash_or_absent "$shell_config_path") != "$shell_owned_hash" ]]; then
     shell_user_changed=true
   fi
-  transaction_active=1
+  begin_restore_transaction disable
   restore_stock_structurally "$shell_config_path" "$shell_config_path"
+  restore_transaction_mark shell
+  restore_transaction_inject shell
   restore_snapshot_cas "$bindings_path" "$bindings_owned_hash" "$bindings_before_exists" "$bindings_before_backup" "$bindings_before_mode"
+  restore_transaction_mark bindings
   restore_snapshot_cas "$binding_fragment_path" "$fragment_owned_hash" "$fragment_before_exists" "$fragment_before_backup" "$fragment_before_mode"
+  restore_transaction_mark fragment
+  restore_transaction_inject hypr
   restore_uri_cas
+  restore_transaction_mark uri
   # Disable after restoring the stock layout so the widget does not remain
   # mounted in a running shell.  Its resulting shell.json is still CAS-owned.
   set_plugin_enabled false
+  restore_transaction_mark shell
+  restore_transaction_inject plugin
   reload_shell_if_available
   reload_hypr_if_available
   shell_owned_hash=$(current_hash_or_absent "$shell_config_path")
   bindings_owned_hash=$(current_hash_or_absent "$bindings_path")
   fragment_owned_hash=$(current_hash_or_absent "$binding_fragment_path")
   write_journal disabled
-  transaction_active=0
+  restore_transaction_mark journal
+  restore_transaction_active=0
+  rm -rf -- "$restore_backup_dir"
+  restore_backup_dir=''
+  restore_kind=''
   log "Itsy Calendar disabled; settings and Calendar Store were retained"
 }
 
@@ -1510,22 +1684,39 @@ perform_uninstall() {
   [[ -f $journal_path ]] || die "Itsy Calendar setup is not installed"
   load_journal
   preflight_restore
-  transaction_active=1
+  begin_restore_transaction uninstall
   if [[ $journal_status != engine-only ]]; then
     if [[ $journal_status == installed ]]; then
       uninstall_shell_structurally "$shell_config_path" "$shell_config_path"
     else
       uninstall_disabled_shell_structurally "$shell_config_path"
     fi
+    restore_transaction_mark shell
+    restore_transaction_inject shell
     restore_snapshot_cas "$bindings_path" "$bindings_owned_hash" "$bindings_before_exists" "$bindings_before_backup" "$bindings_before_mode"
+    restore_transaction_mark bindings
     restore_snapshot_cas "$binding_fragment_path" "$fragment_owned_hash" "$fragment_before_exists" "$fragment_before_backup" "$fragment_before_mode"
+    restore_transaction_mark fragment
+    restore_transaction_inject hypr
     restore_uri_cas
+    restore_transaction_mark uri
     reload_shell_if_available
     reload_hypr_if_available
   fi
   restore_snapshot_cas "$engine_path" "$engine_owned_hash" "$engine_before_exists" "$engine_before_backup" "$engine_before_mode"
-  transaction_active=0
+  restore_transaction_mark engine
+  restore_transaction_inject engine
+  # Journal deletion is the final managed mutation.  Keep the transaction
+  # active until it has been CAS-marked absent so any failure can restore the
+  # complete pre-uninstall state, including the journal itself.
+  restore_transaction_mark journal
   remove_regular_file "$journal_path"
+  restore_transaction_mark journal
+  restore_transaction_inject journal
+  restore_transaction_active=0
+  rm -rf -- "$restore_backup_dir"
+  restore_backup_dir=''
+  restore_kind=''
   rm -rf -- "$backup_dir"
   rmdir -- "$state_dir" 2>/dev/null || true
   log "Itsy Calendar uninstalled; settings and Calendar Store were retained"

@@ -106,4 +106,34 @@ TestCase {
     compare(CalendarLogic.participatingOccurrences([occurrence], ["me@example.com"]).length, 0)
     compare(CalendarLogic.participatingOccurrences([occurrence], ["other@example.com"]).length, 1)
   }
+
+  function test_explicitOpeningDateWinsHiddenReset() {
+    compare(CalendarLogic.openingDate("2026-08-18", 1000, 700001, "2026-10-04", "2026-07-01"), "2026-10-04")
+    compare(CalendarLogic.openingDate("2026-08-18", 1000, 700001, "", "2026-07-01"), "2026-08-18")
+    compare(CalendarLogic.openingDate("2026-08-18", 1000, 2000, "", "2026-07-01"), "2026-07-01")
+  }
+
+  function test_monthNavigationSelectionSemantics() {
+    var today = new Date(2026, 7, 18, 12)
+    compare(CalendarLogic.monthNavigationTarget(2026, 6, 1, today), "2026-08-18")
+    compare(CalendarLogic.monthNavigationTarget(2026, 7, 1, today), "2026-09-01")
+    compare(CalendarLogic.monthNavigationTarget(2026, 7, 12, today), "2027-08-01")
+  }
+
+  function test_flattenedAgendaKeepsStickySectionsAndEmptyDays() {
+    var event = {title:"Plan"}
+    var rows = CalendarLogic.flattenAgenda([{key:"2026-08-18",occurrences:[event]},{key:"2026-08-19",occurrences:[]}])
+    compare(rows.length, 2)
+    compare(rows[0].section, "2026-08-18")
+    compare(rows[0].occurrence.title, "Plan")
+    compare(rows[1].section, "2026-08-19")
+    compare(rows[1].occurrence, null)
+  }
+
+  function test_creationCalendarMustStillBeWritable() {
+    var calendars = [{calendarId:"work",writable:true},{calendarId:"holidays",writable:false}]
+    verify(CalendarLogic.isWritableCalendar(calendars, "work"))
+    verify(!CalendarLogic.isWritableCalendar(calendars, "holidays"))
+    verify(!CalendarLogic.isWritableCalendar(calendars, "missing"))
+  }
 }

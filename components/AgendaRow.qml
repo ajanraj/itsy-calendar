@@ -57,6 +57,7 @@ Rectangle {
 
   Button {
     id: joinButton
+    z: 2
     visible: root.join.visible
     enabled: root.join.enabled
     anchors.right: parent.right; anchors.rightMargin: Style.space(6); anchors.verticalCenter: parent.verticalCenter

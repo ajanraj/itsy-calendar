@@ -6,6 +6,7 @@ IFS=$'\n\t'
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT_DIR=$(cd -- "$SCRIPT_DIR/../.." && pwd -P)
 SETUP="$ROOT_DIR/setup"
+FIXTURE_SHELL="$SCRIPT_DIR/fixtures/shell.json"
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/itsy-calendar-setup.XXXXXX")
 trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
@@ -31,7 +32,7 @@ new_fixture() {
   mkdir -p "$FIXTURE/config/omarchy" "$FIXTURE/data" "$FIXTURE/state" "$FIXTURE/fake-bin"
   ln -s /bin/true "$FIXTURE/fake-bin/omarchy-shell"
   ln -s /bin/true "$FIXTURE/fake-bin/hyprctl"
-  cp /usr/share/omarchy/config/omarchy/shell.json "$FIXTURE/default-shell.json"
+  cp "$FIXTURE_SHELL" "$FIXTURE/default-shell.json"
   export HOME=$FIXTURE
   export XDG_CONFIG_HOME=$FIXTURE/config
   export XDG_DATA_HOME=$FIXTURE/data
@@ -72,6 +73,29 @@ if "$SETUP" shortcut 'D' >/dev/null 2>"$TEST_ROOT/shortcut-no-modifier.err"; the
 fi
 assert_eq "$(sha256sum "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua" | awk '{print $1}')" "$shortcut_hash"
 
+# Disable and uninstall roll back every integration boundary immediately when
+# an operation fails.  The injected failures model a command/config rejection
+# after the corresponding atomic mutation; all owned bytes and the journal
+# must remain in the pre-operation installed state.
+assert_installed_state() {
+  assert_eq "$(jq -r '.status' "$XDG_STATE_HOME/itsy-calendar/setup.json")" installed
+  assert_eq "$(sha256sum "$XDG_CONFIG_HOME/omarchy/shell.json" | awk '{print $1}')" "$failed_shell_hash"
+  assert_eq "$(sha256sum "$XDG_CONFIG_HOME/hypr/bindings.lua" | awk '{print $1}')" "$failed_bindings_hash"
+  assert_eq "$(sha256sum "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua" | awk '{print $1}')" "$failed_fragment_hash"
+  assert_eq "$(sha256sum "$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine" | awk '{print $1}')" "$failed_engine_hash"
+}
+
+failed_shell_hash=$(sha256sum "$XDG_CONFIG_HOME/omarchy/shell.json" | awk '{print $1}')
+failed_bindings_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/bindings.lua" | awk '{print $1}')
+failed_fragment_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua" | awk '{print $1}')
+failed_engine_hash=$(sha256sum "$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine" | awk '{print $1}')
+for boundary in shell hypr plugin; do
+  if ITSY_CALENDAR_FAIL_AFTER="$boundary" "$SETUP" disable >"$TEST_ROOT/disable-$boundary.out" 2>"$TEST_ROOT/disable-$boundary.err"; then
+    fail "disable unexpectedly ignored injected $boundary failure"
+  fi
+  assert_installed_state
+done
+
 # Disable restores the stock clock and leaves runtime state untouched.
 printf '%s\n' '{"deliveredAlerts":[]}' >"$XDG_STATE_HOME/itsy-calendar/runtime.json"
 "$SETUP" disable >/dev/null
@@ -84,6 +108,16 @@ assert_absent "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua"
 # Re-enable from the disabled journal, then uninstall.  The user config did
 # not exist before setup, so uninstall removes only the setup-created file.
 install_local
+failed_shell_hash=$(sha256sum "$XDG_CONFIG_HOME/omarchy/shell.json" | awk '{print $1}')
+failed_bindings_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/bindings.lua" | awk '{print $1}')
+failed_fragment_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua" | awk '{print $1}')
+failed_engine_hash=$(sha256sum "$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine" | awk '{print $1}')
+for boundary in shell hypr engine journal; do
+  if ITSY_CALENDAR_FAIL_AFTER="$boundary" "$SETUP" uninstall >"$TEST_ROOT/uninstall-$boundary.out" 2>"$TEST_ROOT/uninstall-$boundary.err"; then
+    fail "uninstall unexpectedly ignored injected $boundary failure"
+  fi
+  assert_installed_state
+done
 "$SETUP" uninstall >/dev/null
 assert_absent "$XDG_CONFIG_HOME/omarchy/shell.json"
 assert_absent "$XDG_CONFIG_HOME/hypr/bindings.lua"
@@ -219,5 +253,42 @@ export ITSY_CALENDAR_LATEST_VERSION=0.1.0
 update_output=$($SETUP check-update)
 assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.1.0","latest":"0.1.0","available":false}}'
 assert_eq "$(wc -l <<<"$update_output" | tr -d ' ')" 1
+
+# If a rollback CAS check encounters a concurrent/missing backup, setup keeps
+# an explicit recovery-required journal and the retained transaction backup.
+new_fixture incomplete-recovery
+install_local
+rm -- "$FIXTURE/fake-bin/omarchy-shell"
+export READY_FILE="$FIXTURE/restore-ready" GO_FILE="$FIXTURE/restore-go"
+printf '%s\n' \
+  '#!/usr/bin/env bash' \
+  'if [[ ${1:-} == shell && ${2:-} == setPluginEnabled && ${4:-} == false ]]; then' \
+  '  : >"$READY_FILE"' \
+  '  while [[ ! -e "$GO_FILE" ]]; do sleep 0.01; done' \
+  'fi' \
+  'exit 0' >"$FIXTURE/fake-bin/omarchy-shell"
+chmod 755 "$FIXTURE/fake-bin/omarchy-shell"
+ITSY_CALENDAR_FAIL_AFTER=plugin "$SETUP" disable >"$TEST_ROOT/incomplete.out" 2>"$TEST_ROOT/incomplete.err" &
+recovery_pid=$!
+for _ in $(seq 1 500); do
+  [[ -e $READY_FILE ]] && break
+  sleep 0.01
+done
+[[ -e $READY_FILE ]] || fail 'restore failure fixture did not reach plugin boundary'
+recovery_backup=$(find "$XDG_STATE_HOME/itsy-calendar/backups" -maxdepth 1 -type d -name 'restore-*' -print -quit)
+[[ -n $recovery_backup && -d $recovery_backup ]] || fail 'restore backup was not created'
+mv -- "$recovery_backup/shell.before" "$TEST_ROOT/lost-shell.before"
+mv -- "$recovery_backup/journal.before" "$TEST_ROOT/lost-journal.before"
+: >"$GO_FILE"
+set +e
+wait "$recovery_pid"
+recovery_status=$?
+set -e
+assert_eq "$recovery_status" 1
+assert_eq "$(jq -r '.status' "$XDG_STATE_HOME/itsy-calendar/setup.json")" recovery-required
+assert_eq "$(jq -r '.recovery.operation' "$XDG_STATE_HOME/itsy-calendar/setup.json")" disable
+assert_eq "$(jq -r '.recovery.backupDir' "$XDG_STATE_HOME/itsy-calendar/setup.json")" "$recovery_backup"
+assert_file "$XDG_STATE_HOME/itsy-calendar/setup.json"
+[[ -d $recovery_backup ]] || fail 'incomplete rollback backup was not retained'
 
 printf '%s\n' 'setup fixture tests passed'

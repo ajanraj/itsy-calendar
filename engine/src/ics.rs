@@ -137,6 +137,10 @@ impl EventTime {
 }
 
 pub fn parse(input: &str) -> Result<ParsedItem, String> {
+    parse_with_local_timezone(input, local_timezone())
+}
+
+fn parse_with_local_timezone(input: &str, default_timezone: Tz) -> Result<ParsedItem, String> {
     // Normalize line endings for the structural parser without changing the mutation source.
     // calcard 0.3.9 full-document strict mode rejects valid input at `BEGIN`, so required
     // VEVENT fields and value types are validated explicitly below.
@@ -174,6 +178,7 @@ pub fn parse(input: &str) -> Result<ParsedItem, String> {
                 events.push(parse_event(
                     &lines[start.take().expect("event start")..index],
                     &custom_zones,
+                    default_timezone,
                 )?);
             }
         }
@@ -208,12 +213,13 @@ fn unfold(input: &str) -> Result<Vec<String>, String> {
 fn parse_event(
     lines: &[String],
     custom_zones: &HashMap<String, CustomZone>,
+    default_timezone: Tz,
 ) -> Result<Event, String> {
     let uid = text_property(lines, "UID").ok_or("VEVENT missing UID")?;
     let start_line = property(lines, "DTSTART").ok_or("VEVENT missing DTSTART")?;
-    let start = parse_time(start_line, custom_zones)?;
+    let start = parse_time(start_line, custom_zones, default_timezone)?;
     let end = if let Some(line) = property(lines, "DTEND") {
-        parse_time(line, custom_zones)?
+        parse_time(line, custom_zones, default_timezone)?
     } else if matches!(start, EventTime::Date(_)) {
         match &start {
             EventTime::Date(date) => EventTime::Date(*date + Duration::days(1)),
@@ -226,7 +232,7 @@ fn parse_event(
         return Err("VEVENT end must be after start".into());
     }
     let recurrence_id = property(lines, "RECURRENCE-ID")
-        .map(|line| parse_time(line, custom_zones))
+        .map(|line| parse_time(line, custom_zones, default_timezone))
         .transpose()?;
     let rules: Vec<_> = properties(lines, "RRULE").collect();
     if rules.len() > 1 {
@@ -241,14 +247,14 @@ fn parse_event(
         .map(str::to_owned);
     let rdates = properties(lines, "RDATE")
         .flat_map(split_property_values)
-        .map(|line| parse_time(&line, custom_zones))
+        .map(|line| parse_time(&line, custom_zones, default_timezone))
         .collect::<Result<Vec<_>, _>>()?;
     if recurrence_id.is_some() && rrule.is_some() {
         return Err("override must not contain RRULE".into());
     }
     let exdates = properties(lines, "EXDATE")
         .flat_map(split_property_values)
-        .map(|line| parse_time(&line, custom_zones))
+        .map(|line| parse_time(&line, custom_zones, default_timezone))
         .collect::<Result<Vec<_>, _>>()?;
     if rdates
         .iter()
@@ -337,7 +343,11 @@ fn parameter(line: &str, wanted: &str) -> Option<String> {
     })
 }
 
-fn parse_time(line: &str, custom_zones: &HashMap<String, CustomZone>) -> Result<EventTime, String> {
+fn parse_time(
+    line: &str,
+    custom_zones: &HashMap<String, CustomZone>,
+    default_timezone: Tz,
+) -> Result<EventTime, String> {
     let value = property_value(line).ok_or("date property missing value")?;
     let is_date = parameter(line, "VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE"))
         || (value.len() == 8 && !value.contains('T'));
@@ -360,7 +370,7 @@ fn parse_time(line: &str, custom_zones: &HashMap<String, CustomZone>) -> Result<
                 .ok()
                 .or_else(|| custom_zones.get(name).cloned().map(Zone::Custom))
                 .ok_or_else(|| format!("unsupported TZID: {name}"))?,
-            None => Zone::Iana(local_timezone()),
+            None => Zone::Iana(default_timezone),
         };
         let utc = resolve_local(&zone, local)?;
         (local, zone, utc)
@@ -669,7 +679,14 @@ pub fn recurrence_starts(
         starts.extend(
             dates
                 .into_iter()
-                .map(|date| occurrence_time(&event.start, date.with_timezone(&Utc)))
+                .map(|date| {
+                    let instant = if matches!(event.start, EventTime::DateTime { tzid: None, .. }) {
+                        Utc.from_utc_datetime(&date.naive_local())
+                    } else {
+                        date.with_timezone(&Utc)
+                    };
+                    occurrence_time(&event.start, instant)
+                })
                 .collect::<Result<Vec<_>, _>>()?,
         );
     }
@@ -701,11 +718,7 @@ fn rrule_dtstart(value: &EventTime) -> String {
         } if id != "UTC" => format!("DTSTART;TZID={id}:{}", local.format("%Y%m%dT%H%M%S")),
         EventTime::DateTime {
             local, tzid: None, ..
-        } => format!(
-            "DTSTART;TZID={}:{}",
-            local_timezone(),
-            local.format("%Y%m%dT%H%M%S")
-        ),
+        } => format!("DTSTART:{}", local.format("%Y%m%dT%H%M%S")),
         EventTime::DateTime { instant, .. } => {
             format!("DTSTART:{}", instant.format("%Y%m%dT%H%M%SZ"))
         }
@@ -717,12 +730,15 @@ fn occurrence_time(template: &EventTime, instant: DateTime<Utc>) -> Result<Event
         EventTime::Date(_) => EventTime::Date(instant.date_naive()),
         EventTime::DateTime {
             tzid: None, zone, ..
-        } => EventTime::DateTime {
-            local: instant.with_timezone(&local_timezone()).naive_local(),
-            tzid: None,
-            zone: zone.clone(),
-            instant,
-        },
+        } => {
+            let local = instant.naive_utc();
+            EventTime::DateTime {
+                local,
+                tzid: None,
+                zone: zone.clone(),
+                instant: resolve_local(zone, local)?,
+            }
+        }
         EventTime::DateTime {
             tzid: Some(id),
             zone: Zone::Custom(custom),
@@ -750,10 +766,18 @@ fn occurrence_time(template: &EventTime, instant: DateTime<Utc>) -> Result<Event
 }
 
 pub fn shifted_end(event: &Event, start: &EventTime) -> EventTime {
-    let delta = event.end.instant() - event.start.instant();
     match (start, &event.end) {
-        (EventTime::Date(date), EventTime::Date(_)) => EventTime::Date(*date + delta),
-        _ => display_time(&event.end, start.instant() + delta).expect("validated event timezone"),
+        (EventTime::Date(date), EventTime::Date(original_end)) => {
+            let EventTime::Date(original_start) = &event.start else {
+                unreachable!("validated matching date kinds")
+            };
+            EventTime::Date(*date + Duration::days((*original_end - *original_start).num_days()))
+        }
+        _ => display_time(
+            &event.end,
+            start.instant() + (event.end.instant() - event.start.instant()),
+        )
+        .expect("validated event timezone"),
     }
 }
 
@@ -825,14 +849,23 @@ pub fn create_ics(uid: &str, event: &CreateEvent) -> Result<String, String> {
             recurrence.interval
         );
         if let Some(until) = &recurrence.until {
-            let until = DateTime::parse_from_rfc3339(until)
-                .map_err(|e| format!("invalid recurrence until: {e}"))?;
-            write!(
-                rule,
-                ";UNTIL={}",
-                until.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ")
-            )
-            .expect("writing to String");
+            let formatted = match &event.start {
+                CalendarValue::Date { .. } => NaiveDate::parse_from_str(until, "%Y-%m-%d")
+                    .map_err(|error| format!("invalid recurrence until date: {error}"))?
+                    .format("%Y%m%d")
+                    .to_string(),
+                CalendarValue::DateTime { tzid: None, .. } => DateTime::parse_from_rfc3339(until)
+                    .map_err(|error| format!("invalid recurrence until: {error}"))?
+                    .naive_local()
+                    .format("%Y%m%dT%H%M%S")
+                    .to_string(),
+                CalendarValue::DateTime { .. } => DateTime::parse_from_rfc3339(until)
+                    .map_err(|error| format!("invalid recurrence until: {error}"))?
+                    .with_timezone(&Utc)
+                    .format("%Y%m%dT%H%M%SZ")
+                    .to_string(),
+            };
+            write!(rule, ";UNTIL={formatted}").expect("writing to String");
         }
         lines.push(format!("RRULE:{rule}"));
     }
@@ -866,10 +899,7 @@ fn create_time(value: &CalendarValue) -> Result<String, String> {
                     parsed.with_timezone(&tz).format("%Y%m%dT%H%M%S")
                 ))
             } else {
-                Ok(format!(
-                    ":{}",
-                    parsed.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ")
-                ))
+                Ok(format!(":{}", parsed.naive_local().format("%Y%m%dT%H%M%S")))
             }
         }
     }
@@ -884,10 +914,27 @@ fn validate_create_times(start: &CalendarValue, end: &CalendarValue) -> Result<(
                 return Err("event end must be after start".into());
             }
         }
-        (CalendarValue::DateTime { value: a, .. }, CalendarValue::DateTime { value: b, .. }) => {
+        (
+            CalendarValue::DateTime {
+                value: a,
+                tzid: start_tzid,
+            },
+            CalendarValue::DateTime {
+                value: b,
+                tzid: end_tzid,
+            },
+        ) => {
+            if start_tzid != end_tzid {
+                return Err("event start and end TZIDs must match".into());
+            }
             let a = DateTime::parse_from_rfc3339(a).map_err(|e| e.to_string())?;
             let b = DateTime::parse_from_rfc3339(b).map_err(|e| e.to_string())?;
-            if b <= a {
+            let ordered = if start_tzid.is_none() {
+                b.naive_local() > a.naive_local()
+            } else {
+                b > a
+            };
+            if !ordered {
                 return Err("event end must be after start".into());
             }
         }
@@ -989,7 +1036,7 @@ fn remove_matching_override(input: &str, uid: &str, wanted: i64) -> Result<Strin
         let lines = unfold(component)?;
         if text_property(&lines, "UID").as_deref() == Some(uid)
             && property(&lines, "RECURRENCE-ID")
-                .and_then(|line| parse_time(line, &custom_zones).ok())
+                .and_then(|line| parse_time(line, &custom_zones, local_timezone()).ok())
                 .is_some_and(|value| value.recurrence_key() == wanted)
         {
             let mut after = end;
@@ -1124,6 +1171,7 @@ fn edit_master(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{CreateRecurrence, Frequency};
 
     #[test]
     fn named_timezone_crosses_dst() {
@@ -1207,6 +1255,74 @@ mod tests {
                 value: "2026-08-18T09:00:00".into(),
                 tzid: None
             }
+        );
+    }
+
+    #[test]
+    fn created_floating_recurrence_keeps_wall_clock_across_dst() {
+        let event = CreateEvent {
+            title: "Floating".into(),
+            start: CalendarValue::DateTime {
+                value: "2026-03-20T09:00:00+05:30".into(),
+                tzid: None,
+            },
+            end: CalendarValue::DateTime {
+                value: "2026-03-20T10:00:00+05:30".into(),
+                tzid: None,
+            },
+            location: String::new(),
+            url: None,
+            notes: String::new(),
+            recurrence: Some(CreateRecurrence {
+                frequency: Frequency::Weekly,
+                interval: 1,
+                until: Some("2026-04-10T09:00:00+01:00".into()),
+            }),
+            alarm_minutes_before: None,
+        };
+        let source = create_ics("floating", &event).unwrap();
+        assert!(source.contains("DTSTART:20260320T090000\r\n"));
+        assert!(!source.contains("DTSTART:20260320T033000Z"));
+        let item = parse_with_local_timezone(&source, Tz::Europe__London).unwrap();
+        let starts = recurrence_starts(
+            &item.events[0],
+            "2026-03-20T00:00:00Z".parse().unwrap(),
+            "2026-04-11T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let starts: Vec<_> = starts.into_iter().take(4).collect();
+        assert_eq!(
+            starts
+                .iter()
+                .map(EventTime::recurrence_wire)
+                .collect::<Vec<_>>(),
+            [
+                "2026-03-20T09:00:00",
+                "2026-03-27T09:00:00",
+                "2026-04-03T09:00:00",
+                "2026-04-10T09:00:00",
+            ]
+        );
+        assert_eq!(
+            starts
+                .iter()
+                .map(|value| value.instant().hour())
+                .collect::<Vec<_>>(),
+            [9, 9, 8, 8]
+        );
+    }
+
+    #[test]
+    fn all_day_duration_is_calendar_days_across_spring_dst() {
+        let item = parse_with_local_timezone(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:all-day-dst\nDTSTART;VALUE=DATE:20260328\nDTEND;VALUE=DATE:20260330\nEND:VEVENT\nEND:VCALENDAR\n",
+            Tz::Europe__London,
+        )
+        .unwrap();
+        let occurrence_start = EventTime::Date(NaiveDate::from_ymd_opt(2026, 3, 29).unwrap());
+        assert_eq!(
+            shifted_end(&item.events[0], &occurrence_start),
+            EventTime::Date(NaiveDate::from_ymd_opt(2026, 3, 31).unwrap())
         );
     }
 

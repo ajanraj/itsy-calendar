@@ -1,13 +1,17 @@
 .pragma library
 
 var PROVIDERS = [
+  /zoommtg:\/\/[^\s<]+/i,
   /https?:\/\/[^\s<]*(?:zoom\.us|zoom\.com|zoomgov\.com)\/[^\s<]+/i,
+  /msteams:\/\/[^\s<]+/i,
   /https?:\/\/(?:teams\.microsoft\.com|teams\.live\.com)\/[^\s<]+/i,
+  /chime:\/\/[^\s<]+/i,
   /https?:\/\/chime\.aws\/[^\s<]+/i,
   /https?:\/\/(?:meet\.google\.com|hangouts\.google\.com)\/[^\s<]+/i,
   /https?:\/\/[^\s<]*webex\.com\/[^\s<]+/i,
   /facetime:\/\/[^\s<]+/i,
-  /https?:\/\/[^\s<]*(?:gotomeeting\.com|ringcentral\.com|bigbluebutton|jitsi|meet\.jit\.si|collocall|senfcall|workplace\.com|youcanbook\.me|vk\.com\/calls)[^\s<]*/i
+  /https?:\/\/facetime\.apple\.com\/join[^\s<]*/i,
+  /https?:\/\/[^\s<]*(?:gotomeeting\.com|ringcentral\.com|bigbluebutton|jitsi|meet\.jit\.si|collocall|senfcall|workplace\.com|youcanbook\.me|vk\.com\/call\/)[^\s<]*/i
 ]
 
 function firstMatch(text) {

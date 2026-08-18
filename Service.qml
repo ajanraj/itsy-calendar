@@ -361,7 +361,7 @@ Item {
   }
 
   function openMeeting(link) {
-    if (link) Quickshell.execDetached(["xdg-open", String(link)])
+    if (link) Qt.openUrlExternally(String(link))
   }
 
   function joinFirst() {
