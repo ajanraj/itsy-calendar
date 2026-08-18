@@ -242,14 +242,7 @@ Item {
   }
 
   function localDateTimeValue(text) {
-    var match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})$/.exec(String(text || "").trim())
-    if (!match || !CalendarLogic.parseDateKey(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59) return null
-    var parts = match[1].split("-")
-    var date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), Number(match[2]), Number(match[3]), 0, 0)
-    if (isNaN(date.getTime())) return null
-    var offset = -date.getTimezoneOffset(), sign = offset >= 0 ? "+" : "-", absolute = Math.abs(offset)
-    var value = match[1] + "T" + match[2] + ":" + match[3] + ":00" + sign + String(Math.floor(absolute / 60)).padStart(2, "0") + ":" + String(absolute % 60).padStart(2, "0")
-    return { kind: "date-time", value: value, tzid: null }
+    return CalendarLogic.localDateTimeValue(text, service ? service.localTimezone : "")
   }
 
   function saveCreatedEvent() {
@@ -263,6 +256,7 @@ Item {
       start = { kind: "date", value: startDate, tzid: null }
       end = { kind: "date", value: CalendarLogic.dateKey(CalendarLogic.addDays(CalendarLogic.parseDateKey(endDate), 1)), tzid: null }
     } else {
+      if (!CalendarLogic.isIanaTimezone(service.localTimezone)) { errorMessage = "The Calendar Engine has not reported the local IANA timezone. Refresh calendars or run Doctor, then try again."; errorDialog.opened = true; return }
       start = localDateTimeValue(createStart.text); end = localDateTimeValue(createEnd.text)
       if (!start || !end || new Date(end.value) <= new Date(start.value)) return
     }
@@ -271,7 +265,9 @@ Item {
       var choice = createRecurrence.value
       var untilText = createUntil.text.trim()
       if (untilText && !CalendarLogic.parseDateKey(untilText)) { errorMessage = "Recurrence end must be a valid YYYY-MM-DD date."; errorDialog.opened = true; return }
-      var untilValue = untilText && CalendarLogic.parseDateKey(untilText) ? localDateTimeValue(untilText + " 23:59").value : null
+      var timedUntil = untilText && !createAllDay.checked ? localDateTimeValue(untilText + " 23:59") : null
+      if (untilText && !createAllDay.checked && !timedUntil) { errorMessage = "The recurrence end could not be represented in the local timezone."; errorDialog.opened = true; return }
+      var untilValue = CalendarLogic.recurrenceUntil(untilText, createAllDay.checked, timedUntil ? timedUntil.value : "")
       recurrence = { frequency: choice === "fortnightly" ? "weekly" : choice, interval: choice === "fortnightly" ? 2 : 1, until: untilValue }
     }
     var alarm = createAlarm.value === "none" ? null : Number(createAlarm.value)

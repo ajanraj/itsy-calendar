@@ -27,11 +27,38 @@ assert_eq() {
   [[ $1 == "$2" ]] || fail "expected '$2', found '$1'"
 }
 
+assert_live_call() {
+  grep -Fqx -- "$1" "$LIVE_CALL_LOG" || fail "expected live call: $1"
+}
+
+assert_live_call_count() {
+  local call=$1 expected=$2 actual
+  actual=$(grep -Fxc -- "$call" "$LIVE_CALL_LOG" || true)
+  assert_eq "$actual" "$expected"
+}
+
 new_fixture() {
   FIXTURE=$TEST_ROOT/fixture-$1
   mkdir -p "$FIXTURE/config/omarchy" "$FIXTURE/data" "$FIXTURE/state" "$FIXTURE/fake-bin"
-  ln -s /bin/true "$FIXTURE/fake-bin/omarchy-shell"
-  ln -s /bin/true "$FIXTURE/fake-bin/hyprctl"
+  export LIVE_CALL_LOG=$FIXTURE/live-call.log
+  export LIVE_PLUGIN_STATE=$FIXTURE/live-plugin-state
+  : >"$LIVE_CALL_LOG"
+  printf '%s\n' true >"$LIVE_PLUGIN_STATE"
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'case "${1:-}:${2:-}:${3:-}" in' \
+    '  shell:reloadConfig:) printf "%s\\n" shell-reload >>"$LIVE_CALL_LOG"; printf "%s\\n" ok ;;' \
+    '  shell:setPluginEnabled:*) printf "%s\\n" "plugin-${4:-}" >>"$LIVE_CALL_LOG"; if [[ ${4:-} == true && ${LIVE_FAIL_REENABLE:-0} == 1 ]]; then exit 1; fi; printf "%s\\n" "${4:-}" >"$LIVE_PLUGIN_STATE"; printf "%s\\n" ok ;;' \
+    '  *) printf "%s\\n" ok ;;' \
+    'esac' >"$FIXTURE/fake-bin/omarchy-shell"
+  chmod 755 "$FIXTURE/fake-bin/omarchy-shell"
+  printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'case "${1:-}" in' \
+    '  reload) printf "%s\\n" hypr-reload >>"$LIVE_CALL_LOG" ;;' \
+    '  configerrors) printf "%s\\n" "no errors" ;;' \
+    'esac' >"$FIXTURE/fake-bin/hyprctl"
+  chmod 755 "$FIXTURE/fake-bin/hyprctl"
   cp "$FIXTURE_SHELL" "$FIXTURE/default-shell.json"
   export HOME=$FIXTURE
   export XDG_CONFIG_HOME=$FIXTURE/config
@@ -40,7 +67,7 @@ new_fixture() {
   export ITSY_CALENDAR_DEFAULT_SHELL_CONFIG=$FIXTURE/default-shell.json
   export ITSY_CALENDAR_SKIP_SHELL_IPC=1
   export PATH=$FIXTURE/fake-bin:/usr/bin:/bin
-  unset ITSY_CALENDAR_ENGINE_URL ITSY_CALENDAR_ENGINE_SHA256 ITSY_CALENDAR_LATEST_VERSION
+  unset ITSY_CALENDAR_ENGINE_URL ITSY_CALENDAR_ENGINE_SHA256 ITSY_CALENDAR_LATEST_VERSION LIVE_FAIL_REENABLE
 }
 
 install_local() {
@@ -90,10 +117,22 @@ failed_bindings_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/bindings.lua" | awk '{pr
 failed_fragment_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua" | awk '{print $1}')
 failed_engine_hash=$(sha256sum "$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine" | awk '{print $1}')
 for boundary in shell hypr plugin; do
+  : >"$LIVE_CALL_LOG"
+  printf '%s\n' true >"$LIVE_PLUGIN_STATE"
   if ITSY_CALENDAR_FAIL_AFTER="$boundary" "$SETUP" disable >"$TEST_ROOT/disable-$boundary.out" 2>"$TEST_ROOT/disable-$boundary.err"; then
     fail "disable unexpectedly ignored injected $boundary failure"
   fi
   assert_installed_state
+  assert_eq "$(cat "$LIVE_PLUGIN_STATE")" true
+  if [[ $boundary == plugin ]]; then
+    assert_live_call plugin-false
+    assert_live_call plugin-true
+    assert_live_call shell-reload
+  else
+    assert_live_call_count plugin-false 0
+    assert_live_call_count plugin-true 0
+    assert_live_call_count shell-reload 0
+  fi
 done
 
 # Disable restores the stock clock and leaves runtime state untouched.
@@ -113,10 +152,20 @@ failed_bindings_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/bindings.lua" | awk '{pr
 failed_fragment_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua" | awk '{print $1}')
 failed_engine_hash=$(sha256sum "$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine" | awk '{print $1}')
 for boundary in shell hypr engine journal; do
+  : >"$LIVE_CALL_LOG"
+  printf '%s\n' true >"$LIVE_PLUGIN_STATE"
   if ITSY_CALENDAR_FAIL_AFTER="$boundary" "$SETUP" uninstall >"$TEST_ROOT/uninstall-$boundary.out" 2>"$TEST_ROOT/uninstall-$boundary.err"; then
     fail "uninstall unexpectedly ignored injected $boundary failure"
   fi
   assert_installed_state
+  assert_eq "$(cat "$LIVE_PLUGIN_STATE")" true
+  if [[ $boundary == engine || $boundary == journal ]]; then
+    assert_live_call_count shell-reload 2
+    assert_live_call_count hypr-reload 2
+  else
+    assert_live_call_count shell-reload 0
+    assert_live_call_count hypr-reload 0
+  fi
 done
 "$SETUP" uninstall >/dev/null
 assert_absent "$XDG_CONFIG_HOME/omarchy/shell.json"
@@ -125,6 +174,21 @@ assert_absent "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua"
 assert_absent "$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine"
 assert_absent "$XDG_STATE_HOME/itsy-calendar/setup.json"
 assert_file "$XDG_STATE_HOME/itsy-calendar/runtime.json"
+
+# A live plugin re-enable failure leaves a recovery-required journal and keeps
+# the pre-operation rollback backup for manual recovery.
+new_fixture live-failure
+install_local
+export LIVE_FAIL_REENABLE=1
+if ITSY_CALENDAR_FAIL_AFTER=plugin "$SETUP" disable >"$TEST_ROOT/live-failure.out" 2>"$TEST_ROOT/live-failure.err"; then
+  fail 'disable unexpectedly ignored a live plugin restoration failure'
+fi
+assert_eq "$(jq -r '.status' "$XDG_STATE_HOME/itsy-calendar/setup.json")" recovery-required
+recovery_backup=$(jq -r '.recovery.backupDir' "$XDG_STATE_HOME/itsy-calendar/setup.json")
+[[ -d $recovery_backup ]] || fail 'live recovery backup was not retained'
+assert_live_call plugin-false
+assert_live_call plugin-true
+unset LIVE_FAIL_REENABLE
 
 # Disable does not own or remove the engine; an edited engine is retained.
 new_fixture disable-engine

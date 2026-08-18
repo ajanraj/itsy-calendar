@@ -136,4 +136,32 @@ TestCase {
     verify(!CalendarLogic.isWritableCalendar(calendars, "holidays"))
     verify(!CalendarLogic.isWritableCalendar(calendars, "missing"))
   }
+
+  function test_ianaTimezoneValidation() {
+    verify(CalendarLogic.isIanaTimezone("Europe/London"))
+    verify(CalendarLogic.isIanaTimezone("America/Argentina/Buenos_Aires"))
+    verify(CalendarLogic.isIanaTimezone("Etc/GMT+5"))
+    verify(CalendarLogic.isIanaTimezone("UTC"))
+    verify(!CalendarLogic.isIanaTimezone("GMT Standard Time"))
+    verify(!CalendarLogic.isIanaTimezone(""))
+    compare(CalendarLogic.retainedTimezone("Europe/London", "America/New_York"), "America/New_York")
+    compare(CalendarLogic.retainedTimezone("Europe/London", "bad zone"), "Europe/London")
+    compare(CalendarLogic.retainedTimezone("", "bad zone"), "")
+  }
+
+  function test_recurrenceUntilPreservesValueKind() {
+    compare(CalendarLogic.recurrenceUntil("2026-09-30", true, "2026-09-30T23:59:00+01:00"), "2026-09-30")
+    compare(CalendarLogic.recurrenceUntil("2026-09-30", false, "2026-09-30T23:59:00+01:00"), "2026-09-30T23:59:00+01:00")
+    compare(CalendarLogic.recurrenceUntil("", true, ""), null)
+    compare(CalendarLogic.recurrenceUntil("2026-02-30", true, ""), undefined)
+  }
+
+  function test_timedCreateUsesLocalIanaTimezone() {
+    var value = CalendarLogic.localDateTimeValue("2026-08-19 09:30", "Europe/London")
+    compare(value.kind, "date-time")
+    compare(value.tzid, "Europe/London")
+    verify(/^2026-08-19T09:30:00[+-]\d{2}:\d{2}$/.test(value.value))
+    compare(CalendarLogic.localDateTimeValue("2026-08-19 09:30", ""), null)
+    compare(CalendarLogic.localDateTimeValue("2026-08-19 24:00", "Europe/London"), null)
+  }
 }

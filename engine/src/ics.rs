@@ -119,7 +119,7 @@ impl EventTime {
                 };
                 CalendarValue::DateTime {
                     value,
-                    tzid: tzid.clone().filter(|id| id != "UTC"),
+                    tzid: tzid.clone(),
                 }
             }
         }
@@ -398,8 +398,16 @@ fn resolve_local(zone: &Zone, local: NaiveDateTime) -> Result<DateTime<Utc>, Str
     }
 }
 
+pub fn system_timezone_id() -> Result<String, String> {
+    let name = iana_time_zone::get_timezone()
+        .map_err(|error| format!("could not detect system IANA timezone: {error}"))?;
+    Tz::from_str(&name)
+        .map_err(|_| format!("detected system timezone is not an IANA identifier: {name}"))?;
+    Ok(name)
+}
+
 fn local_timezone() -> Tz {
-    iana_time_zone::get_timezone()
+    system_timezone_id()
         .ok()
         .and_then(|name| Tz::from_str(&name).ok())
         .unwrap_or(Tz::UTC)
@@ -892,7 +900,12 @@ fn create_time(value: &CalendarValue) -> Result<String, String> {
         CalendarValue::DateTime { value, tzid } => {
             let parsed = DateTime::parse_from_rfc3339(value)
                 .map_err(|e| format!("date-time must be RFC 3339: {e}"))?;
-            if let Some(id) = tzid {
+            if tzid.as_deref() == Some("UTC") {
+                Ok(format!(
+                    ":{}",
+                    parsed.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ")
+                ))
+            } else if let Some(id) = tzid {
                 let tz = Tz::from_str(id).map_err(|_| format!("unsupported TZID: {id}"))?;
                 Ok(format!(
                     ";TZID={id}:{}",
@@ -1245,7 +1258,7 @@ mod tests {
             utc.events[0].start.wire(),
             CalendarValue::DateTime {
                 value: "2026-08-18T09:00:00Z".into(),
-                tzid: None
+                tzid: Some("UTC".into())
             }
         );
         let floating = parse("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:floating\nDTSTART:20260818T090000\nDTEND:20260818T100000\nEND:VEVENT\nEND:VCALENDAR\n").unwrap();
@@ -1310,6 +1323,59 @@ mod tests {
                 .collect::<Vec<_>>(),
             [9, 9, 8, 8]
         );
+    }
+
+    #[test]
+    fn created_utc_recurrence_uses_z_for_start_and_until() {
+        let event = CreateEvent {
+            title: "UTC".into(),
+            start: CalendarValue::DateTime {
+                value: "2026-08-18T09:00:00Z".into(),
+                tzid: Some("UTC".into()),
+            },
+            end: CalendarValue::DateTime {
+                value: "2026-08-18T10:00:00Z".into(),
+                tzid: Some("UTC".into()),
+            },
+            location: String::new(),
+            url: None,
+            notes: String::new(),
+            recurrence: Some(CreateRecurrence {
+                frequency: Frequency::Daily,
+                interval: 1,
+                until: Some("2026-08-20T09:00:00Z".into()),
+            }),
+            alarm_minutes_before: None,
+        };
+        let source = create_ics("utc", &event).unwrap();
+        assert!(source.contains("DTSTART:20260818T090000Z\r\n"));
+        assert!(source.contains("RRULE:FREQ=DAILY;INTERVAL=1;UNTIL=20260820T090000Z"));
+        assert!(!source.contains("TZID=UTC"));
+    }
+
+    #[test]
+    fn created_all_day_recurrence_uses_date_until() {
+        let event = CreateEvent {
+            title: "All day".into(),
+            start: CalendarValue::Date {
+                value: "2026-08-18".into(),
+            },
+            end: CalendarValue::Date {
+                value: "2026-08-19".into(),
+            },
+            location: String::new(),
+            url: None,
+            notes: String::new(),
+            recurrence: Some(CreateRecurrence {
+                frequency: Frequency::Daily,
+                interval: 1,
+                until: Some("2026-08-20".into()),
+            }),
+            alarm_minutes_before: None,
+        };
+        let source = create_ics("all-day", &event).unwrap();
+        assert!(source.contains("DTSTART;VALUE=DATE:20260818\r\n"));
+        assert!(source.contains("RRULE:FREQ=DAILY;INTERVAL=1;UNTIL=20260820"));
     }
 
     #[test]

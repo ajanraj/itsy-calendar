@@ -57,4 +57,11 @@ mod tests {
     fn unknown_fields_are_ignored() {
         run(r#"{"protocol":1,"op":"doctor","storeRoots":[],"newerClientField":true}"#).unwrap();
     }
+
+    #[test]
+    fn doctor_reports_a_real_iana_local_timezone() {
+        let data = run(r#"{"protocol":1,"op":"doctor","storeRoots":[]}"#).unwrap();
+        let timezone = data["localTimezone"].as_str().unwrap();
+        assert!(timezone.parse::<chrono_tz::Tz>().is_ok(), "{timezone}");
+    }
 }

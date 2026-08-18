@@ -102,9 +102,11 @@ fn parse_instant(value: &str, field: &str) -> Result<DateTime<Utc>, EngineError>
 }
 
 fn doctor(roots: &[String]) -> Result<serde_json::Value, EngineError> {
+    let local_timezone = local_timezone()?;
     let (calendars, diagnostics) = store::discover(roots)?;
     Ok(json!({
         "engineVersion": env!("CARGO_PKG_VERSION"),
+        "localTimezone": local_timezone,
         "capabilities": Capabilities::actual(),
         "calendars": calendars,
         "diagnostics": diagnostics,
@@ -117,6 +119,7 @@ fn snapshot(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> Result<serde_json::Value, EngineError> {
+    let local_timezone = local_timezone()?;
     let (calendars, mut diagnostics) = store::discover(roots)?;
     let requested: Option<HashSet<&str>> =
         requested.map(|ids| ids.iter().map(String::as_str).collect());
@@ -180,7 +183,14 @@ fn snapshot(
             .cmp(&occurrence_instant(b))
             .then_with(|| a.item_id.cmp(&b.item_id))
     });
-    Ok(json!({ "calendars": calendars, "occurrences": occurrences, "diagnostics": diagnostics }))
+    Ok(
+        json!({ "localTimezone": local_timezone, "calendars": calendars, "occurrences": occurrences, "diagnostics": diagnostics }),
+    )
+}
+
+fn local_timezone() -> Result<String, EngineError> {
+    ics::system_timezone_id()
+        .map_err(|message| EngineError::new("local_timezone_unavailable", message, false))
 }
 
 fn occurrence_instant(occurrence: &Occurrence) -> String {
@@ -667,6 +677,47 @@ mod tests {
             "2026-08-18T09:00:00"
         );
         assert!(data["occurrences"][0]["start"]["tzid"].is_null());
+        assert!(data["localTimezone"].as_str().is_some());
+    }
+
+    #[test]
+    fn utc_snapshot_create_roundtrip_preserves_utc() {
+        let (_guard, root, calendar) = calendar_store();
+        fs::write(
+            calendar.path.join("utc.ics"),
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:utc-source\nDTSTART:20260818T090000Z\nDTEND:20260818T100000Z\nSUMMARY:UTC\nEND:VEVENT\nEND:VCALENDAR\n",
+        )
+        .unwrap();
+        let data = snapshot(
+            std::slice::from_ref(&root),
+            None,
+            "2026-08-18T00:00:00Z".parse().unwrap(),
+            "2026-08-19T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(data["occurrences"][0]["start"]["tzid"], "UTC");
+        let event = CreateEvent {
+            title: "UTC copy".into(),
+            start: serde_json::from_value(data["occurrences"][0]["start"].clone()).unwrap(),
+            end: serde_json::from_value(data["occurrences"][0]["end"].clone()).unwrap(),
+            location: String::new(),
+            url: None,
+            notes: String::new(),
+            recurrence: None,
+            alarm_minutes_before: None,
+        };
+        let receipt = apply(
+            &[root],
+            Mutation::Create {
+                calendar_id: calendar.calendar_id.clone(),
+                event,
+            },
+        )
+        .unwrap();
+        let created = store::resolve_item(&calendar, receipt["itemId"].as_str().unwrap()).unwrap();
+        let source = fs::read_to_string(created).unwrap();
+        assert!(source.contains("DTSTART:20260818T090000Z\r\n"));
+        assert!(!source.contains("TZID=UTC"));
     }
 
     #[test]

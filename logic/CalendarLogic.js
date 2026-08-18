@@ -147,6 +147,33 @@ function isWritableCalendar(calendars, calendarId) {
   })
 }
 
+function isIanaTimezone(value) {
+  var text = String(value || "")
+  return text === "UTC" || /^[A-Za-z][A-Za-z0-9._+-]*(?:\/[A-Za-z0-9._+-]+)+$/.test(text)
+}
+
+function retainedTimezone(current, candidate) {
+  return isIanaTimezone(candidate) ? String(candidate) : (isIanaTimezone(current) ? String(current) : "")
+}
+
+function recurrenceUntil(dateValue, allDay, timedValue) {
+  if (!dateValue) return null
+  if (!parseDateKey(dateValue)) return undefined
+  return allDay ? dateValue : String(timedValue || "") || undefined
+}
+
+function localDateTimeValue(value, tzid) {
+  var zone = String(tzid || "")
+  var match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})$/.exec(String(value || "").trim())
+  if (!match || !parseDateKey(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 || !isIanaTimezone(zone)) return null
+  var parts = match[1].split("-")
+  var date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]), Number(match[2]), Number(match[3]), 0, 0)
+  if (isNaN(date.getTime())) return null
+  var offset = -date.getTimezoneOffset(), sign = offset >= 0 ? "+" : "-", absolute = Math.abs(offset)
+  var timestamp = match[1] + "T" + match[2] + ":" + match[3] + ":00" + sign + pad(Math.floor(absolute / 60)) + ":" + pad(absolute % 60)
+  return { kind: "date-time", value: timestamp, tzid: zone }
+}
+
 function startOfWeek(date, firstWeekday) {
   var day = date.getDay()
   var delta = (day - firstWeekday + 7) % 7
@@ -274,6 +301,10 @@ if (typeof module !== "undefined") module.exports = {
   monthNavigationTarget: monthNavigationTarget,
   flattenAgenda: flattenAgenda,
   isWritableCalendar: isWritableCalendar,
+  isIanaTimezone: isIanaTimezone,
+  retainedTimezone: retainedTimezone,
+  recurrenceUntil: recurrenceUntil,
+  localDateTimeValue: localDateTimeValue,
   startOfWeek: startOfWeek,
   continuousGrid: continuousGrid,
   isoWeek: isoWeek,

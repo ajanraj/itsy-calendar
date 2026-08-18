@@ -40,7 +40,7 @@ path. A calendar is writable only when the engine can safely create and
 atomically replace files inside it.
 
 ```json
-{"engineVersion":"0.1.0","capabilities":{"create":true,"delete":true,"deleteOccurrence":true,"deleteFuture":true,"detachedOverrides":true,"vtimezone":true},"calendars":[{"calendarId":"opaque","path":"/absolute/vdir","name":"Personal","writable":true,"color":"#7aa2f7"}],"diagnostics":[]}
+{"engineVersion":"0.1.0","localTimezone":"Europe/London","capabilities":{"create":true,"delete":true,"deleteOccurrence":true,"deleteFuture":true,"detachedOverrides":true,"vtimezone":true},"calendars":[{"calendarId":"opaque","path":"/absolute/vdir","name":"Personal","writable":true,"color":"#7aa2f7"}],"diagnostics":[]}
 ```
 
 ## `snapshot`
@@ -53,18 +53,20 @@ calendar.
 {"protocol":1,"op":"snapshot","storeRoots":["/absolute/root"],"calendarIds":["opaque"],"range":{"start":"2026-08-01T00:00:00Z","end":"2026-10-01T00:00:00Z"}}
 ```
 
-The result repeats `calendars` and returns occurrence records plus diagnostics.
+The result repeats `localTimezone` and `calendars`, then returns occurrence
+records plus diagnostics. `localTimezone` is a validated IANA identifier used
+for new local-time events; inability to detect it is an explicit engine error.
 Malformed Calendar Items are excluded individually and reported without
 blocking valid items.
 
 ```json
-{"calendars":[],"occurrences":[{"calendarId":"opaque","itemId":"opaque","uid":"opaque","recurrenceId":null,"title":"Planning","start":{"kind":"date-time","value":"2026-08-18T09:00:00+01:00","tzid":"Europe/London"},"end":{"kind":"date-time","value":"2026-08-18T10:00:00+01:00","tzid":"Europe/London"},"location":"","url":null,"notes":"","status":"confirmed","attendees":[],"organizer":null,"recurrence":null,"alarms":[],"sourceWritable":true}],"diagnostics":[]}
+{"localTimezone":"Europe/London","calendars":[],"occurrences":[{"calendarId":"opaque","itemId":"opaque","uid":"opaque","recurrenceId":null,"title":"Planning","start":{"kind":"date-time","value":"2026-08-18T09:00:00+01:00","tzid":"Europe/London"},"end":{"kind":"date-time","value":"2026-08-18T10:00:00+01:00","tzid":"Europe/London"},"location":"","url":null,"notes":"","status":"confirmed","attendees":[],"organizer":null,"recurrence":null,"alarms":[],"sourceWritable":true}],"diagnostics":[]}
 ```
 
 `kind` is `date` or `date-time`. Date values are ISO dates and never acquire a
-timezone. Floating date-times have a null `tzid`; the UI interprets them in the
-current system timezone. Timed values preserve their original `TZID` while the
-UI renders them in the system timezone.
+timezone. Floating date-times have a null `tzid`; UTC date-times use `"UTC"`;
+other timed values preserve their original `TZID`. The UI renders every timed
+value in the system timezone while preserving this distinction on creation.
 
 ## `apply`
 
@@ -91,4 +93,3 @@ The success result is a receipt:
 ```json
 {"mutation":"create","calendarId":"opaque","itemId":"opaque","uid":"opaque"}
 ```
-

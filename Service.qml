@@ -77,6 +77,8 @@ Item {
   property string hourlySoundPath: ""
   property date now: new Date()
   property string requestedAnchorKey: ""
+  property string localTimezone: ""
+  property var meetingOpenQueue: []
   readonly property var visibleOccurrences: CalendarLogic.participatingOccurrences(occurrences, settings.myCalendarEmails)
 
   signal showDateRequested(string dateKey)
@@ -190,6 +192,7 @@ Item {
     try { envelope = JSON.parse(stdoutText) } catch (error) {}
     var ok = exitCode === 0 && envelope && envelope.protocol === 1 && envelope.ok === true
     var message = ok ? "" : (envelope && envelope.error ? String(envelope.error.message || envelope.error.code || "Engine error") : (stderrText.trim() || "Calendar Engine did not return protocol 1 JSON"))
+    if (ok && envelope.data) localTimezone = CalendarLogic.retainedTimezone(localTimezone, envelope.data.localTimezone)
     if (ok && job.kind === "snapshot") {
       var requestedNoCalendars = Array.isArray(job.request.calendarIds) && job.request.calendarIds.length === 0
       calendars = Array.isArray(envelope.data.calendars) ? envelope.data.calendars : []
@@ -361,7 +364,25 @@ Item {
   }
 
   function openMeeting(link) {
-    if (link) Qt.openUrlExternally(String(link))
+    var source = String(link || "")
+    if (!source) return
+    var handoff = MeetingLogic.nativeHandoff(source)
+    if (!handoff) { Qt.openUrlExternally(source); return }
+    var next = meetingOpenQueue.slice()
+    next.push(source)
+    meetingOpenQueue = next
+    runNextMeetingOpen()
+  }
+
+  function runNextMeetingOpen() {
+    if (meetingHandlerProc.running || meetingOpenQueue.length === 0) return
+    var next = meetingOpenQueue.slice(), source = String(next.shift())
+    meetingOpenQueue = next
+    var handoff = MeetingLogic.nativeHandoff(source)
+    if (!handoff) { Qt.openUrlExternally(source); Qt.callLater(runNextMeetingOpen); return }
+    meetingHandlerProc.sourceUrl = source
+    meetingHandlerProc.command = ["xdg-mime", "query", "default", "x-scheme-handler/" + handoff.scheme]
+    meetingHandlerProc.running = true
   }
 
   function joinFirst() {
@@ -417,6 +438,17 @@ Item {
 
   Process { id: alertProc; onExited: function(exitCode) { root.alertFinished(exitCode) } }
   Process { id: externalProc; onExited: function(exitCode) { if (exitCode !== 0) root.diagnostics = root.diagnostics.concat([{ code: "external_calendar", message: "External Calendar command failed" }]) } }
+  Process {
+    id: meetingHandlerProc
+    property string sourceUrl: ""
+    stdout: StdioCollector { id: meetingHandlerOutput; waitForEnd: true }
+    onExited: function(exitCode) {
+      var available = MeetingLogic.handlerAvailable(exitCode, meetingHandlerOutput.text)
+      Qt.openUrlExternally(MeetingLogic.handoffTarget(sourceUrl, available))
+      sourceUrl = ""
+      Qt.callLater(root.runNextMeetingOpen)
+    }
+  }
   Process {
     id: shortcutProc
     property string pendingChord: ""

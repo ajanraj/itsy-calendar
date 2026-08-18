@@ -49,5 +49,24 @@ TestCase {
     compare(MeetingLogic.firstMatch("https://facetime.apple.com/join#abc"), "https://facetime.apple.com/join#abc")
     compare(MeetingLogic.firstMatch("https://vk.com/call/join/abc"), "https://vk.com/call/join/abc")
     compare(MeetingLogic.firstMatch("https://vk.com/calls/legacy"), "")
+    compare(MeetingLogic.firstMatch("https://bbb.example.org/rooms/abc"), "https://bbb.example.org/rooms/abc")
+    compare(MeetingLogic.firstMatch("http://bbb.example.org/rooms/abc"), "")
+  }
+
+  function test_handlerAwareNativeHandoff() {
+    var zoom = "https://agency.zoom.us/j/123?pwd=abc"
+    compare(MeetingLogic.nativeHandoff(zoom).scheme, "zoommtg")
+    compare(MeetingLogic.nativeHandoff(zoom).nativeUrl, "zoommtg://agency.zoom.us/join?confno=123&pwd=abc")
+    compare(MeetingLogic.handoffTarget(zoom, false), zoom)
+    compare(MeetingLogic.handoffTarget(zoom, true), "zoommtg://agency.zoom.us/join?confno=123&pwd=abc")
+    var teams = "https://teams.microsoft.com/l/meetup-join/abc?context=x"
+    compare(MeetingLogic.handoffTarget(teams, true), "msteams://teams.microsoft.com/l/meetup-join/abc?context=x")
+    var chime = "https://chime.aws/1234567890"
+    compare(MeetingLogic.handoffTarget(chime, true), "chime://meeting?pin=1234567890")
+    compare(MeetingLogic.handoffTarget("zoommtg://zoom.us/join?confno=1", false), "zoommtg://zoom.us/join?confno=1")
+    compare(MeetingLogic.nativeHandoff("https://meet.google.com/abc-defg-hij"), null)
+    verify(MeetingLogic.handlerAvailable(0, "zoom.desktop\n"))
+    verify(!MeetingLogic.handlerAvailable(0, ""))
+    verify(!MeetingLogic.handlerAvailable(1, "zoom.desktop"))
   }
 }

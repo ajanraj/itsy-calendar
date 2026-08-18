@@ -2,6 +2,9 @@
 
 One-shot JSON calendar boundary documented in `../docs/calendar-engine-protocol.md`.
 
+Doctor and snapshot results expose the detected IANA zone as `localTimezone`. On occurrence
+values, `tzid: "UTC"` is canonical UTC while `tzid: null` is floating wall time.
+
 Calendar parsing uses calcard for structural validation and explicit typed validation at the
 protocol boundary. Recurrence expansion uses `rrule`; inline `VTIMEZONE` definitions are resolved
 from `STANDARD`/`DAYLIGHT` `DTSTART`, `TZOFFSETFROM`, `TZOFFSETTO`, `RRULE`, and `RDATE` transitions.

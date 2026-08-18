@@ -93,6 +93,9 @@ restore_before_uri_default=''
 restore_backup_dir=''
 restore_original_journal_status=''
 journal_recovery_dir=''
+restore_live_shell_dirty=0
+restore_live_hypr_dirty=0
+restore_live_plugin_disabled=0
 shortcut_transaction_active=0
 shortcut_rollback_active=0
 shortcut_old_chord=''
@@ -896,6 +899,9 @@ hypr_fragment_is_owned() {
 
 reload_hypr_if_available() {
   if command -v hyprctl >/dev/null 2>&1; then
+    if (( restore_transaction_active )); then
+      restore_live_hypr_dirty=1
+    fi
     hyprctl reload >/dev/null || die "Hyprland rejected the configuration reload"
   else
     warn "hyprctl is unavailable; restart Hyprland to load the calendar binding"
@@ -913,6 +919,9 @@ check_hypr_config_errors() {
 
 reload_shell_if_available() {
   if command -v omarchy-shell >/dev/null 2>&1; then
+    if (( restore_transaction_active )); then
+      restore_live_shell_dirty=1
+    fi
     omarchy-shell shell reloadConfig >/dev/null || die "omarchy-shell rejected the shell config reload"
   else
     warn "omarchy-shell is unavailable; restart the Omarchy shell to load the layout"
@@ -922,6 +931,13 @@ reload_shell_if_available() {
 set_plugin_enabled() {
   local enabled=$1
   if command -v omarchy-shell >/dev/null 2>&1; then
+    if (( restore_transaction_active )) && [[ $enabled == false ]]; then
+      # The IPC may change live registry state even when a later command
+      # rejects the operation.  Record the attempted disable before calling
+      # it so rollback always makes a best effort to re-enable the plugin.
+      restore_live_plugin_disabled=1
+      restore_live_shell_dirty=1
+    fi
     local result
     result=$(omarchy-shell shell setPluginEnabled "$PLUGIN_ID" "$enabled") ||
       die "omarchy-shell could not change plugin enabled state"
@@ -1237,6 +1253,9 @@ restore_transaction_snapshot() {
 begin_restore_transaction() {
   restore_kind=$1
   restore_original_journal_status=$journal_status
+  restore_live_shell_dirty=0
+  restore_live_hypr_dirty=0
+  restore_live_plugin_disabled=0
   restore_backup_dir="$backup_dir/restore-$BASHPID"
   [[ ! -e $restore_backup_dir && ! -L $restore_backup_dir ]] ||
     die "a previous restore transaction is still present: $restore_backup_dir"
@@ -1314,8 +1333,74 @@ restore_transaction_uri() {
     "$restore_owned_uri_exists" "$restore_owned_uri_backup" "$restore_owned_uri_mode"
 }
 
+restore_live_plugin() {
+  local result
+  command -v omarchy-shell >/dev/null 2>&1 || {
+    warn "cannot restore live plugin state: omarchy-shell is unavailable"
+    return 1
+  }
+  result=$(omarchy-shell shell setPluginEnabled "$PLUGIN_ID" true) || {
+    warn "could not re-enable the Calendar plugin in the live shell"
+    return 1
+  }
+  [[ -z $result || $result == ok ]] || {
+    warn "live shell refused Calendar plugin re-enable: $result"
+    return 1
+  }
+}
+
+restore_live_shell() {
+  local result
+  command -v omarchy-shell >/dev/null 2>&1 || {
+    warn "cannot restore live shell state: omarchy-shell is unavailable"
+    return 1
+  }
+  result=$(omarchy-shell shell reloadConfig) || {
+    warn "could not reload the live Omarchy shell during rollback"
+    return 1
+  }
+  [[ -z $result || $result == ok ]] || {
+    warn "live Omarchy shell rejected the rollback reload: $result"
+    return 1
+  }
+}
+
+restore_live_hypr() {
+  local errors
+  command -v hyprctl >/dev/null 2>&1 || {
+    warn "cannot restore live Hyprland state: hyprctl is unavailable"
+    return 1
+  }
+  hyprctl reload >/dev/null || {
+    warn "could not reload live Hyprland during rollback"
+    return 1
+  }
+  errors=$(hyprctl configerrors) || {
+    warn "could not inspect Hyprland errors after rollback"
+    return 1
+  }
+  [[ -z $errors || $errors == 'no errors' || $errors == 'No errors' ]] || {
+    warn "Hyprland reported rollback configuration errors: $errors"
+    return 1
+  }
+}
+
+restore_live_state() {
+  local failed=0
+  if (( restore_live_plugin_disabled )); then
+    restore_live_plugin || failed=1
+  fi
+  if (( restore_live_shell_dirty )); then
+    restore_live_shell || failed=1
+  fi
+  if (( restore_live_hypr_dirty )); then
+    restore_live_hypr || failed=1
+  fi
+  return "$failed"
+}
+
 rollback_restore_transaction() {
-  local reason=${1:-1} failed=0 journal_failed=0
+  local reason=${1:-1} failed=0 journal_failed=0 current_journal
   (( restore_rollback_active )) && return 0
   restore_rollback_active=1
   restore_transaction_active=0
@@ -1334,8 +1419,10 @@ rollback_restore_transaction() {
     failed=1
     journal_failed=1
   fi
+  if ! restore_live_state; then
+    failed=1
+  fi
   if (( failed )); then
-    local current_journal
     current_journal=$(current_hash_or_absent "$journal_path")
     if (( ! journal_failed )) || [[ $current_journal == "$restore_expected_journal" ]]; then
       journal_status=recovery-required
@@ -1677,6 +1764,9 @@ perform_disable() {
   rm -rf -- "$restore_backup_dir"
   restore_backup_dir=''
   restore_kind=''
+  restore_live_shell_dirty=0
+  restore_live_hypr_dirty=0
+  restore_live_plugin_disabled=0
   log "Itsy Calendar disabled; settings and Calendar Store were retained"
 }
 
@@ -1717,6 +1807,9 @@ perform_uninstall() {
   rm -rf -- "$restore_backup_dir"
   restore_backup_dir=''
   restore_kind=''
+  restore_live_shell_dirty=0
+  restore_live_hypr_dirty=0
+  restore_live_plugin_disabled=0
   rm -rf -- "$backup_dir"
   rmdir -- "$state_dir" 2>/dev/null || true
   log "Itsy Calendar uninstalled; settings and Calendar Store were retained"
