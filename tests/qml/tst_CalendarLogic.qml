@@ -1,0 +1,109 @@
+import QtQuick
+import QtTest
+import "../../logic/CalendarLogic.js" as CalendarLogic
+
+TestCase {
+  name: "CalendarLogic"
+
+  function test_strictDateParsing() {
+    verify(CalendarLogic.parseDateKey("2024-02-29") !== null)
+    compare(CalendarLogic.parseDateKey("2023-02-29"), null)
+    compare(CalendarLogic.parseDateKey("2026-8-18"), null)
+    compare(CalendarLogic.parseDateKey("2026-08-18-more"), null)
+  }
+
+  function test_continuousGridRowsAndWeekStart() {
+    var grid = CalendarLogic.continuousGrid(2026, 7, 10, 1, "2026-08-18", "2026-08-19")
+    compare(grid.length, 70)
+    compare(grid[0].date.getDay(), 1)
+    verify(grid.some(function(day) { return day.selected }))
+    verify(grid.some(function(day) { return day.today }))
+  }
+
+  function test_isoWeekBoundary() {
+    compare(CalendarLogic.isoWeek(new Date(2021, 0, 1, 12)), 53)
+    compare(CalendarLogic.isoWeek(new Date(2021, 0, 4, 12)), 1)
+  }
+
+  function test_allDayEndIsExclusive() {
+    var occurrence = { start: { kind: "date", value: "2026-08-18" }, end: { kind: "date", value: "2026-08-20" } }
+    verify(CalendarLogic.occurrenceCoversDate(occurrence, "2026-08-18"))
+    verify(CalendarLogic.occurrenceCoversDate(occurrence, "2026-08-19"))
+    verify(!CalendarLogic.occurrenceCoversDate(occurrence, "2026-08-20"))
+  }
+
+  function test_agendaHorizonAndEmptyDays() {
+    var occurrence = { title: "Plan", start: { kind: "date-time", value: "2026-08-19T09:00:00+01:00" }, end: { kind: "date-time", value: "2026-08-19T10:00:00+01:00" } }
+    compare(CalendarLogic.agendaDays([occurrence], "2026-08-18", 3, false).length, 1)
+    compare(CalendarLogic.agendaDays([occurrence], "2026-08-18", 3, true).length, 3)
+  }
+
+  function test_spanningEventsSortBeforeTimedEvents() {
+    var timed = { calendarId: "b", title: "Timed", start: { kind: "date-time", value: "2026-08-18T08:00:00+01:00" }, end: { kind: "date-time", value: "2026-08-18T09:00:00+01:00" } }
+    var spanning = { calendarId: "a", title: "Spanning", start: { kind: "date-time", value: "2026-08-17T20:00:00+01:00" }, end: { kind: "date-time", value: "2026-08-19T08:00:00+01:00" } }
+    var groups = CalendarLogic.agendaDays([timed, spanning], "2026-08-18", 1, false, [{calendarId:"a",name:"A"},{calendarId:"b",name:"B"}])
+    compare(groups[0].occurrences[0].title, "Spanning")
+  }
+
+  function test_creationDefaultsRollAcrossBoundaries() {
+    var day = CalendarLogic.creationDefaults("2026-08-18", new Date(2026, 7, 18, 23, 42))
+    compare(day.start, "2026-08-19 00:00")
+    compare(day.end, "2026-08-19 01:00")
+    var year = CalendarLogic.creationDefaults("2026-12-31", new Date(2026, 11, 31, 23, 59))
+    compare(year.start, "2027-01-01 00:00")
+    compare(year.end, "2027-01-01 01:00")
+    var future = CalendarLogic.creationDefaults("2027-03-01", new Date(2026, 11, 31, 23, 59))
+    compare(future.start, "2027-03-01 08:00")
+    compare(future.end, "2027-03-01 09:00")
+  }
+
+  function test_genericLinkDetection() {
+    compare(CalendarLogic.firstLink("Room https://example.com/a)."), "https://example.com/a")
+    compare(CalendarLogic.firstLink("No link"), "")
+  }
+
+  function test_externalUrlTemplate() {
+    compare(CalendarLogic.externalUrl("https://calendar.example/day/{date}?id={itemId}", {date:"2026-08-18",itemId:"a b"}), "https://calendar.example/day/2026-08-18?id=a%20b")
+    compare(CalendarLogic.externalUrl("file:///tmp/{date}", {date:"2026-08-18"}), "")
+    compare(CalendarLogic.externalUrl("javascript:alert(1)", {}), "")
+  }
+
+  function test_shortcutValidationAndNormalization() {
+    compare(CalendarLogic.normalizeShortcut("super+ctrl+alt+d"), "SUPER + CTRL + ALT + D")
+    compare(CalendarLogic.normalizeShortcut("CTRL + F12"), "CTRL + F12")
+    compare(CalendarLogic.normalizeShortcut("D"), "")
+    compare(CalendarLogic.normalizeShortcut("CTRL + D + X"), "")
+  }
+
+  function test_emptyClockAndNoIconHidesStatusItem() {
+    verify(CalendarLogic.isStatusHidden("none", ""))
+    verify(!CalendarLogic.isStatusHidden("solid", ""))
+    verify(!CalendarLogic.isStatusHidden("none", "HH:mm"))
+  }
+
+  function test_keyboardRowAdjustmentClampsAndRepeats() {
+    compare(CalendarLogic.adjustRows(6, 1, 3), 9)
+    compare(CalendarLogic.adjustRows(9, 1, 4), 10)
+    compare(CalendarLogic.adjustRows(7, -1, 8), 6)
+  }
+
+  function test_participationRequiresConfiguredIdentity() {
+    var occurrence = { attendees: [
+      { email: "other@example.com", status: "declined" },
+      { email: "ME@Example.com", status: "needs_action" }
+    ] }
+    compare(CalendarLogic.participationState(occurrence, []), "")
+    compare(CalendarLogic.participationState(occurrence, ["me@example.com"]), "pending")
+    compare(CalendarLogic.participationState(occurrence, " me@example.com, ME@example.com, bad "), "pending")
+    compare(JSON.stringify(CalendarLogic.normalizeEmailList(" A@Example.com, a@example.com, invalid ")), '["a@example.com"]')
+  }
+
+  function test_declinedParticipationIsExactUserOnly() {
+    var occurrence = { attendees: [{email:"me@example.com",status:"declined"},{email:"other@example.com",status:"accepted"}] }
+    compare(CalendarLogic.participationState(occurrence, ["me@example.com"]), "declined")
+    compare(CalendarLogic.participationState(occurrence, ["other@example.com"]), "accepted")
+    compare(CalendarLogic.participatingOccurrences([occurrence], []).length, 1)
+    compare(CalendarLogic.participatingOccurrences([occurrence], ["me@example.com"]).length, 0)
+    compare(CalendarLogic.participatingOccurrences([occurrence], ["other@example.com"]).length, 1)
+  }
+}

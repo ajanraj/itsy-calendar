@@ -1,0 +1,44 @@
+import QtQuick
+import QtTest
+import "../../logic/MeetingLogic.js" as MeetingLogic
+
+TestCase {
+  name: "MeetingLogic"
+
+  function test_sourcePrecedence() {
+    var occurrence = {
+      location: "Room · https://meet.google.com/location-first",
+      url: "https://teams.microsoft.com/url-second",
+      notes: "https://zoom.us/j/notes-third"
+    }
+    compare(MeetingLogic.meetingLink(occurrence), "https://meet.google.com/location-first")
+  }
+
+  function test_joinWindowStartsAtFifteenMinutesThirtySeconds() {
+    var occurrence = {
+      location: "https://zoom.us/j/123",
+      start: { kind: "date-time", value: "2026-08-18T10:00:00Z" },
+      end: { kind: "date-time", value: "2026-08-18T11:00:00Z" }
+    }
+    verify(!MeetingLogic.joinState(occurrence, new Date("2026-08-18T09:44:29Z"), false).enabled)
+    verify(MeetingLogic.joinState(occurrence, new Date("2026-08-18T09:44:30Z"), false).enabled)
+    verify(MeetingLogic.joinState(occurrence, new Date("2026-08-18T11:00:00Z"), false).enabled)
+    verify(!MeetingLogic.joinState(occurrence, new Date("2026-08-18T11:00:01Z"), false).enabled)
+    verify(MeetingLogic.joinState(occurrence, new Date("2026-08-18T11:00:01Z"), true).enabled)
+  }
+
+  function test_allDayNeverJoinable() {
+    var occurrence = {
+      notes: "https://meet.google.com/example",
+      start: { kind: "date", value: "2026-08-18" },
+      end: { kind: "date", value: "2026-08-19" }
+    }
+    verify(!MeetingLogic.joinState(occurrence, new Date(), true).enabled)
+  }
+
+  function test_additionalProviders() {
+    verify(MeetingLogic.firstMatch("Join https://meet.jit.si/team-room") !== "")
+    verify(MeetingLogic.firstMatch("Join https://agency.zoomgov.com/j/123") !== "")
+    verify(MeetingLogic.firstMatch("Call facetime://person@example.com") !== "")
+  }
+}

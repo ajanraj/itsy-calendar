@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.ajanraj.itsy-calendar",
+  "name": "Itsy Calendar",
+  "version": "0.1.0",
+  "author": "Ajan Raj",
+  "description": "A pinnable calendar, agenda, and meeting-aware replacement for the Omarchy clock",
+  "kinds": ["bar-widget", "panel", "service"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "barWidget": "BarWidget.qml",
+    "panel": "Panel.qml",
+    "service": "Service.qml"
+  },
+  "barWidget": {
+    "displayName": "Itsy Calendar",
+    "description": "Clock label with a pinnable calendar and agenda",
+    "category": "Time",
+    "allowMultiple": false,
+    "defaultSection": "center",
+    "defaults": {
+      "format": "HH:mm",
+      "icon": "solid",
+      "baselineOffset": 0,
+      "showMonth": false,
+      "showWeekday": false,
+      "agendaDays": 7,
+      "calendarRows": 6,
+      "weekNumbers": false,
+      "eventDots": true,
+      "coloredDots": true,
+      "showLocations": false,
+      "showEmptyDays": false,
+      "hourlySound": false,
+      "meetingIndicator": false,
+      "keepMeetingJoinAfterEnd": false,
+      "pinned": false,
+      "currentMonthOutline": true,
+      "detailOnHover": false,
+      "myCalendarEmails": [],
+      "globalShortcut": "SUPER + CTRL + ALT + D",
+      "firstWeekday": -1,
+      "trackedCalendars": [],
+      "creationCalendar": "",
+      "storeRoots": []
+    }
+  }
+}

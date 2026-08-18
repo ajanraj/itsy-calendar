@@ -1,0 +1,74 @@
+name: Release Calendar Engine
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (must match Cargo.toml and the pinned checksum map)
+        required: true
+        default: '0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: taiki-e/install-action@cross
+      - name: Test target
+        run: cross test --manifest-path engine/Cargo.toml --target ${{ matrix.target }} --locked
+      - name: Build release target
+        run: cross build --manifest-path engine/Cargo.toml --target ${{ matrix.target }} --release --locked
+      - name: Stage release artifact
+        run: |
+          mkdir -p dist
+          cp engine/target/${{ matrix.target }}/release/itsy-calendar-engine dist/itsy-calendar-engine-${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.target }}
+          path: dist/itsy-calendar-engine-${{ matrix.target }}
+          if-no-files-found: error
+
+  package:
+    name: Package and publish checksummed release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Flatten artifacts
+        run: |
+          mkdir -p flat
+          find dist -type f -name 'itsy-calendar-engine-*' -exec cp -- {} flat/ \;
+          version='${{ github.event.inputs.version || github.ref_name }}'
+          version=${version#v}
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build checksums and SBOM
+        run: scripts/package-release.sh --dist flat --out release --version "$RELEASE_VERSION"
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.RELEASE_VERSION }}
+          files: |
+            release/itsy-calendar-engine-x86_64-unknown-linux-musl
+            release/itsy-calendar-engine-aarch64-unknown-linux-musl
+            release/SHA256SUMS
+            release/sbom.cargo.json

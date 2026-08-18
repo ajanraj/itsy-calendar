@@ -1,0 +1,3 @@
+# Make system integration transactional
+
+An explicit setup helper replaces the stock clock and manages optional user integrations while journaling prior state outside the plugin checkout. Installation uses narrow atomic changes and uninstallation restores only unchanged content it still owns, because Omarchy provides neither plugin hooks nor an atomic clock-replacement command and blindly restoring whole configuration files would erase later user changes. The UI's **Disable Itsy Calendar…** action uses the same restoration path, leaves the plugin and its data installed, and requires confirmation.

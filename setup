@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+IFS=$'\n\t'
+
+SETUP_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+export SETUP_DIR
+
+# shellcheck source=scripts/setup-lib.sh
+source "$SETUP_DIR/scripts/setup-lib.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: ./setup <command> [options]
+
+Commands:
+  install [--register-uri] [--engine-path PATH]
+                             Download/verify the pinned engine and install integration
+  uninstall                  CAS-restore unchanged setup-owned integration and engine
+  disable                    Restore the stock clock, retaining plugin data/settings
+  doctor                     Report engine, layout, binding, URI, and journal health
+  check-update               Print one protocol-1 JSON update envelope; never mutates
+  install-engine [--engine-path PATH]
+                             Download/verify only the pinned engine (caller confirmed)
+  uri itsycal://date/...      Dispatch one strict deep link to the running service
+  shortcut '<HYPR CHORD>'    Change the managed Calendar shortcut after review
+
+The optional URI handler is never registered unless install is called with
+--register-uri.  User edits made after install are detected and are not
+overwritten by disable or uninstall.
+USAGE
+}
+
+command_name=${1:-}
+if [[ $# -gt 0 ]]; then
+  shift
+fi
+
+case "$command_name" in
+  install)
+    register_uri_requested=false
+    engine_local_path=''
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --register-uri)
+          register_uri_requested=true
+          shift
+          ;;
+        --engine-path)
+          [[ $# -ge 2 && -n $2 ]] || die "--engine-path requires a path"
+          engine_local_path=$2
+          shift 2
+          ;;
+        -h | --help)
+          usage
+          exit 0
+          ;;
+        *)
+          die "unknown install option: $1"
+          ;;
+      esac
+    done
+    perform_install
+    ;;
+  uninstall)
+    [[ $# -eq 0 ]] || die "uninstall does not take options"
+    perform_uninstall
+    ;;
+  disable)
+    [[ $# -eq 0 ]] || die "disable does not take options"
+    perform_disable
+    ;;
+  doctor)
+    [[ $# -eq 0 ]] || die "doctor does not take options"
+    perform_doctor
+    ;;
+  check-update)
+    [[ $# -eq 0 ]] || {
+      emit_update_error invalid_request "check-update does not take options" false
+      exit 1
+    }
+    perform_check_update
+    ;;
+  install-engine)
+    engine_local_path=''
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --engine-path)
+          [[ $# -ge 2 && -n $2 ]] || die "--engine-path requires a path"
+          engine_local_path=$2
+          shift 2
+          ;;
+        -h | --help)
+          usage
+          exit 0
+          ;;
+        *)
+          die "unknown install-engine option: $1"
+          ;;
+      esac
+    done
+    perform_install_engine_only
+    ;;
+  uri)
+    [[ $# -eq 1 ]] || die "uri requires exactly one itsycal:// URI"
+    perform_uri "$1"
+    ;;
+  shortcut)
+    [[ $# -eq 1 && -n ${1:-} ]] || die "shortcut requires exactly one chord"
+    perform_shortcut "$1"
+    ;;
+  -h | --help | help | '')
+    usage
+    ;;
+  *)
+    die "unknown command: ${command_name:-<none>} (try ./setup --help)"
+    ;;
+esac
