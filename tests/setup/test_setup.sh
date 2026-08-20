@@ -42,13 +42,22 @@ new_fixture() {
   mkdir -p "$FIXTURE/config/omarchy" "$FIXTURE/data" "$FIXTURE/state" "$FIXTURE/fake-bin"
   export LIVE_CALL_LOG=$FIXTURE/live-call.log
   export LIVE_PLUGIN_STATE=$FIXTURE/live-plugin-state
+  export LIVE_SHELL_CONFIG=$FIXTURE/config/omarchy/shell.json
   : >"$LIVE_CALL_LOG"
   printf '%s\n' true >"$LIVE_PLUGIN_STATE"
   printf '%s\n' \
     '#!/usr/bin/env bash' \
     'case "${1:-}:${2:-}:${3:-}" in' \
     '  shell:reloadConfig:) printf "%s\\n" shell-reload >>"$LIVE_CALL_LOG"; printf "%s\\n" ok ;;' \
-    '  shell:setPluginEnabled:*) printf "%s\\n" "plugin-${4:-}" >>"$LIVE_CALL_LOG"; if [[ ${4:-} == true && ${LIVE_FAIL_REENABLE:-0} == 1 ]]; then exit 1; fi; printf "%s\\n" "${4:-}" >"$LIVE_PLUGIN_STATE"; printf "%s\\n" ok ;;' \
+    '  shell:setPluginEnabled:*)' \
+    '    printf "%s\\n" "plugin-${4:-}" >>"$LIVE_CALL_LOG"' \
+    '    if [[ -f "$LIVE_SHELL_CONFIG" ]]; then' \
+    '      live_temp="${LIVE_SHELL_CONFIG}.live-tmp"' \
+    '      jq -c . "$LIVE_SHELL_CONFIG" >"$live_temp" && mv -f -- "$live_temp" "$LIVE_SHELL_CONFIG"' \
+    '    fi' \
+    '    if [[ ${4:-} == true && ${LIVE_FAIL_REENABLE:-0} == 1 ]]; then exit 1; fi' \
+    '    printf "%s\\n" "${4:-}" >"$LIVE_PLUGIN_STATE"' \
+    '    printf "%s\\n" ok ;;' \
     '  *) printf "%s\\n" ok ;;' \
     'esac' >"$FIXTURE/fake-bin/omarchy-shell"
   chmod 755 "$FIXTURE/fake-bin/omarchy-shell"
@@ -134,6 +143,8 @@ for boundary in shell hypr plugin; do
     assert_live_call_count shell-reload 0
   fi
 done
+"$SETUP" doctor >"$TEST_ROOT/live-rollback-doctor.out"
+grep -Fq -- 'shell: structural ownership check passed' "$TEST_ROOT/live-rollback-doctor.out"
 
 # Disable restores the stock clock and leaves runtime state untouched.
 printf '%s\n' '{"deliveredAlerts":[]}' >"$XDG_STATE_HOME/itsy-calendar/runtime.json"

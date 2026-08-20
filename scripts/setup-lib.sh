@@ -1387,9 +1387,6 @@ restore_live_hypr() {
 
 restore_live_state() {
   local failed=0
-  if (( restore_live_plugin_disabled )); then
-    restore_live_plugin || failed=1
-  fi
   if (( restore_live_shell_dirty )); then
     restore_live_shell || failed=1
   fi
@@ -1400,11 +1397,25 @@ restore_live_state() {
 }
 
 rollback_restore_transaction() {
-  local reason=${1:-1} failed=0 journal_failed=0 current_journal
+  local reason=${1:-1} failed=0 journal_failed=0 current_journal plugin_before_hash
   (( restore_rollback_active )) && return 0
   restore_rollback_active=1
   restore_transaction_active=0
   warn "$restore_kind failed; attempting compare-and-swap rollback"
+  if (( restore_live_plugin_disabled )); then
+    # PluginRegistry.setEnabled(true) persists shell.json through Omarchy's
+    # shellConfigMutator.  Re-enable before restoring the disk snapshot, then
+    # include that write in the immediate CAS expectation so the exact
+    # pre-operation shell bytes are restored below.
+    plugin_before_hash=$(current_hash_or_absent "$shell_config_path")
+    if [[ $plugin_before_hash != "$restore_expected_shell" ]]; then
+      warn "refusing live plugin rollback after shell edit (expected $restore_expected_shell, found $plugin_before_hash)"
+      failed=1
+    else
+      if ! restore_live_plugin; then failed=1; fi
+      if ! restore_transaction_mark shell; then failed=1; fi
+    fi
+  fi
   if ! restore_transaction_file "$shell_config_path" "$restore_expected_shell" \
     "$restore_owned_shell_exists" "$restore_owned_shell_backup" "$restore_owned_shell_mode"; then failed=1; fi
   if ! restore_transaction_file "$bindings_path" "$restore_expected_bindings" \

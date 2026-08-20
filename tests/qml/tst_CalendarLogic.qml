@@ -137,16 +137,14 @@ TestCase {
     verify(!CalendarLogic.isWritableCalendar(calendars, "missing"))
   }
 
-  function test_ianaTimezoneValidation() {
-    verify(CalendarLogic.isIanaTimezone("Europe/London"))
-    verify(CalendarLogic.isIanaTimezone("America/Argentina/Buenos_Aires"))
-    verify(CalendarLogic.isIanaTimezone("Etc/GMT+5"))
-    verify(CalendarLogic.isIanaTimezone("UTC"))
-    verify(!CalendarLogic.isIanaTimezone("GMT Standard Time"))
-    verify(!CalendarLogic.isIanaTimezone(""))
+  function test_engineTimezoneTrustBoundary() {
+    compare(CalendarLogic.engineTimezone("Europe/London"), "Europe/London")
+    compare(CalendarLogic.engineTimezone("CET"), "CET")
+    compare(CalendarLogic.engineTimezone(""), "")
+    compare(CalendarLogic.engineTimezone(42), "")
     compare(CalendarLogic.retainedTimezone("Europe/London", "America/New_York"), "America/New_York")
-    compare(CalendarLogic.retainedTimezone("Europe/London", "bad zone"), "Europe/London")
-    compare(CalendarLogic.retainedTimezone("", "bad zone"), "")
+    compare(CalendarLogic.retainedTimezone("Europe/London", ""), "Europe/London")
+    compare(CalendarLogic.retainedTimezone("", null), "")
   }
 
   function test_recurrenceUntilPreservesValueKind() {
@@ -163,5 +161,14 @@ TestCase {
     verify(/^2026-08-19T09:30:00[+-]\d{2}:\d{2}$/.test(value.value))
     compare(CalendarLogic.localDateTimeValue("2026-08-19 09:30", ""), null)
     compare(CalendarLogic.localDateTimeValue("2026-08-19 24:00", "Europe/London"), null)
+  }
+
+  function test_localComponentRoundTripRejectsNormalization() {
+    verify(CalendarLogic.sameLocalComponents(new Date(2026, 7, 19, 9, 30), 2026, 7, 19, 9, 30))
+    verify(!CalendarLogic.sameLocalComponents(new Date(2026, 1, 30, 9, 30), 2026, 1, 30, 9, 30))
+    // In Europe/London this wall time is normalized across the spring gap.
+    var gap = new Date(2026, 2, 29, 1, 30)
+    verify(!CalendarLogic.sameLocalComponents(gap, 2026, 2, 29, 1, 30))
+    compare(CalendarLogic.localDateTimeValue("2026-03-29 01:30", "Europe/London"), null)
   }
 }

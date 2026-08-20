@@ -2,11 +2,11 @@
 
 var PROVIDERS = [
   /zoommtg:\/\/[^\s<]+/i,
-  /https:\/\/[^\s<]*(?:zoom\.us|zoomgov\.com)\/(?:j|s|w|my)\/[^\s<]+/i,
+  /https?:\/\/[^\s<]*(?:zoom\.us|zoomgov\.com)\/(?:j|s|w|my)\/[^\s<]+/i,
   /msteams:\/\/[^\s<]+/i,
-  /https:\/\/teams\.microsoft\.com\/l\/meetup-join\/[^\s<]+/i,
+  /https?:\/\/teams\.microsoft\.com\/l\/meetup-join\/[^\s<]+/i,
   /chime:\/\/[^\s<]+/i,
-  /https:\/\/chime\.aws\/[^\s<]+/i,
+  /https?:\/\/chime\.aws\/[^\s<]+/i,
   /https?:\/\/(?:meet\.google\.com|hangouts\.google\.com)\/[^\s<]+/i,
   /https?:\/\/[^\s<]*webex\.com\/[^\s<]+/i,
   /facetime:\/\/[^\s<]+/i,

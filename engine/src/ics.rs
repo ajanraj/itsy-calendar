@@ -2,7 +2,8 @@ use std::{collections::HashMap, fmt::Write as _, str::FromStr};
 
 use calcard::{Entry, Parser};
 use chrono::{
-    DateTime, Datelike, Duration, FixedOffset, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc,
+    DateTime, Datelike, Duration, FixedOffset, LocalResult, NaiveDate, NaiveDateTime, Offset,
+    TimeZone, Utc,
 };
 use chrono_tz::Tz;
 use rrule::RRuleSet;
@@ -372,7 +373,14 @@ fn parse_time(
                 .ok_or_else(|| format!("unsupported TZID: {name}"))?,
             None => Zone::Iana(default_timezone),
         };
-        let utc = resolve_local(&zone, local)?;
+        let preferred_offset = parameter(line, "X-ITSY-UTC-OFFSET")
+            .map(|value| {
+                value
+                    .parse::<i32>()
+                    .map_err(|_| "invalid X-ITSY-UTC-OFFSET".to_owned())
+            })
+            .transpose()?;
+        let utc = resolve_local_selected(&zone, local, preferred_offset)?;
         (local, zone, utc)
     };
     Ok(EventTime::DateTime {
@@ -388,10 +396,25 @@ fn parse_time(
 }
 
 fn resolve_local(zone: &Zone, local: NaiveDateTime) -> Result<DateTime<Utc>, String> {
+    resolve_local_selected(zone, local, None)
+}
+
+fn resolve_local_selected(
+    zone: &Zone,
+    local: NaiveDateTime,
+    preferred_offset: Option<i32>,
+) -> Result<DateTime<Utc>, String> {
     match zone {
         Zone::Iana(tz) => match tz.from_local_datetime(&local) {
             LocalResult::Single(value) => Ok(value.with_timezone(&Utc)),
-            LocalResult::Ambiguous(_, _) => Err(format!("local date-time is ambiguous in {tz}")),
+            LocalResult::Ambiguous(first, second) => preferred_offset
+                .and_then(|offset| {
+                    [first, second]
+                        .into_iter()
+                        .find(|candidate| candidate.offset().fix().local_minus_utc() == offset)
+                })
+                .map(|value| value.with_timezone(&Utc))
+                .ok_or_else(|| format!("local date-time is ambiguous in {tz}")),
             LocalResult::None => Err(format!("local date-time does not exist in {tz}")),
         },
         Zone::Custom(custom) => custom.resolve_local(local),
@@ -672,11 +695,12 @@ pub fn recurrence_starts(
 ) -> Result<Vec<EventTime>, String> {
     let mut starts = vec![event.start.clone()];
     if let Some(rule) = &event.rrule {
-        let dtstart = rrule_dtstart(&event.start);
-        let set_text = format!("{dtstart}\nRRULE:{rule}");
-        let set: RRuleSet = set_text
-            .parse()
-            .map_err(|e| format!("invalid recurrence: {e}"))?;
+        let normalized_rule = if matches!(event.start, EventTime::Date(_)) {
+            normalize_date_rule(rule)
+        } else {
+            rule.clone()
+        };
+        let set = recurrence_set(&event.start, &normalized_rule)?;
         let after =
             rrule::Tz::UTC.from_utc_datetime(&(range_start - Duration::days(400)).naive_utc());
         let before = rrule::Tz::UTC.from_utc_datetime(&range_end.naive_utc());
@@ -684,19 +708,19 @@ pub fn recurrence_starts(
         if dates.len() >= 20_000 {
             return Err("recurrence exceeds safe expansion limit".into());
         }
-        starts.extend(
-            dates
-                .into_iter()
-                .map(|date| {
-                    let instant = if matches!(event.start, EventTime::DateTime { tzid: None, .. }) {
-                        Utc.from_utc_datetime(&date.naive_local())
-                    } else {
-                        date.with_timezone(&Utc)
-                    };
-                    occurrence_time(&event.start, instant)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        );
+        for date in dates {
+            // The explicit start above owns the selected overlap fold. The
+            // generator uses the earlier fold as its counting placeholder.
+            if named_start_wall_matches(&event.start, &date) {
+                continue;
+            }
+            let instant = if matches!(event.start, EventTime::DateTime { tzid: None, .. }) {
+                Utc.from_utc_datetime(&date.naive_local())
+            } else {
+                date.with_timezone(&Utc)
+            };
+            starts.push(occurrence_time(&event.start, instant)?);
+        }
     }
     starts.extend(event.rdates.iter().cloned());
     let excluded: std::collections::HashSet<_> = event
@@ -708,6 +732,72 @@ pub fn recurrence_starts(
     starts.sort_by_key(EventTime::recurrence_key);
     starts.dedup_by_key(|start| start.recurrence_key());
     Ok(starts)
+}
+
+fn recurrence_set(start: &EventTime, rule: &str) -> Result<RRuleSet, String> {
+    if let EventTime::DateTime {
+        tzid: Some(id),
+        zone: Zone::Iana(timezone),
+        instant,
+        local,
+        ..
+    } = start
+        && id != "UTC"
+    {
+        // Parsing a textual DTSTART rejects an overlap because it cannot carry
+        // the selected fold. Build from the resolved instant so rrule keeps
+        // that choice and still advances later occurrences in the named zone.
+        let recurrence_timezone: rrule::Tz = (*timezone).into();
+        let selected_start = recurrence_timezone.from_utc_datetime(&instant.naive_utc());
+        let validated = rule
+            .parse::<rrule::RRule<rrule::Unvalidated>>()
+            .map_err(|error| format!("invalid recurrence: {error}"))?
+            .validate(selected_start)
+            .map_err(|error| format!("invalid recurrence: {error}"))?;
+        let generator_instant = match timezone.from_local_datetime(local) {
+            LocalResult::Ambiguous(first, second) => {
+                first.with_timezone(&Utc).min(second.with_timezone(&Utc))
+            }
+            _ => *instant,
+        };
+        let generator_start = recurrence_timezone.from_utc_datetime(&generator_instant.naive_utc());
+        return Ok(RRuleSet::new(generator_start).rrule(validated));
+    }
+
+    let set_text = format!("{}\nRRULE:{rule}", rrule_dtstart(start));
+    set_text
+        .parse()
+        .map_err(|error| format!("invalid recurrence: {error}"))
+}
+
+fn named_start_wall_matches(start: &EventTime, candidate: &DateTime<rrule::Tz>) -> bool {
+    matches!(
+        start,
+        EventTime::DateTime {
+            tzid: Some(id),
+            zone: Zone::Iana(_),
+            local,
+            ..
+        } if id != "UTC" && candidate.naive_local() == *local
+    )
+}
+
+fn normalize_date_rule(rule: &str) -> String {
+    rule.split(';')
+        .map(|part| {
+            part.strip_prefix("UNTIL=").map_or_else(
+                || part.to_owned(),
+                |until| {
+                    if until.len() == 8 && until.bytes().all(|byte| byte.is_ascii_digit()) {
+                        format!("UNTIL={until}T000000Z")
+                    } else {
+                        part.to_owned()
+                    }
+                },
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 fn rrule_dtstart(value: &EventTime) -> String {
@@ -906,15 +996,31 @@ fn create_time(value: &CalendarValue) -> Result<String, String> {
                     parsed.with_timezone(&Utc).format("%Y%m%dT%H%M%SZ")
                 ))
             } else if let Some(id) = tzid {
-                let tz = Tz::from_str(id).map_err(|_| format!("unsupported TZID: {id}"))?;
+                let timezone = Tz::from_str(id).map_err(|_| format!("unsupported TZID: {id}"))?;
+                let selector = overlap_selector(
+                    timezone,
+                    parsed.naive_local(),
+                    parsed.offset().local_minus_utc(),
+                );
                 Ok(format!(
-                    ";TZID={id}:{}",
-                    parsed.with_timezone(&tz).format("%Y%m%dT%H%M%S")
+                    ";TZID={id}{selector}:{}",
+                    parsed.naive_local().format("%Y%m%dT%H%M%S")
                 ))
             } else {
                 Ok(format!(":{}", parsed.naive_local().format("%Y%m%dT%H%M%S")))
             }
         }
+    }
+}
+
+fn overlap_selector(timezone: Tz, local: NaiveDateTime, offset: i32) -> String {
+    if matches!(
+        timezone.from_local_datetime(&local),
+        LocalResult::Ambiguous(_, _)
+    ) {
+        format!(";X-ITSY-UTC-OFFSET={offset}")
+    } else {
+        String::new()
     }
 }
 
@@ -942,6 +1048,10 @@ fn validate_create_times(start: &CalendarValue, end: &CalendarValue) -> Result<(
             }
             let a = DateTime::parse_from_rfc3339(a).map_err(|e| e.to_string())?;
             let b = DateTime::parse_from_rfc3339(b).map_err(|e| e.to_string())?;
+            if let Some(tzid) = start_tzid {
+                validate_named_time(&a, tzid)?;
+                validate_named_time(&b, tzid)?;
+            }
             let ordered = if start_tzid.is_none() {
                 b.naive_local() > a.naive_local()
             } else {
@@ -954,6 +1064,31 @@ fn validate_create_times(start: &CalendarValue, end: &CalendarValue) -> Result<(
         _ => return Err("event start and end kinds must match".into()),
     }
     Ok(())
+}
+
+fn validate_named_time(value: &DateTime<chrono::FixedOffset>, tzid: &str) -> Result<(), String> {
+    let timezone = Tz::from_str(tzid).map_err(|_| format!("unsupported TZID: {tzid}"))?;
+    let supplied_instant = value.with_timezone(&Utc);
+    let valid = match timezone.from_local_datetime(&value.naive_local()) {
+        LocalResult::Single(candidate) => candidate.with_timezone(&Utc) == supplied_instant,
+        LocalResult::Ambiguous(first, second) => {
+            first.with_timezone(&Utc) == supplied_instant
+                || second.with_timezone(&Utc) == supplied_instant
+        }
+        LocalResult::None => {
+            return Err(format!(
+                "date-time {} does not exist in {tzid}",
+                value.naive_local()
+            ));
+        }
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(format!(
+            "date-time offset is inconsistent with TZID {tzid}: {value}"
+        ))
+    }
 }
 
 fn escape_text(value: &str) -> String {
@@ -1100,9 +1235,15 @@ fn format_exdate(value: &EventTime, template: &EventTime) -> Result<String, Stri
             if id != "UTC" =>
         {
             let tz = Tz::from_str(id).map_err(|_| format!("unsupported TZID: {id}"))?;
+            let zoned = instant.with_timezone(&tz);
+            let selector = overlap_selector(
+                tz,
+                zoned.naive_local(),
+                zoned.offset().fix().local_minus_utc(),
+            );
             Ok(format!(
-                ";TZID={id}:{}",
-                instant.with_timezone(&tz).format("%Y%m%dT%H%M%S")
+                ";TZID={id}{selector}:{}",
+                zoned.format("%Y%m%dT%H%M%S")
             ))
         }
         (EventTime::DateTime { instant, .. }, _) => {
@@ -1351,6 +1492,134 @@ mod tests {
         assert!(source.contains("DTSTART:20260818T090000Z\r\n"));
         assert!(source.contains("RRULE:FREQ=DAILY;INTERVAL=1;UNTIL=20260820T090000Z"));
         assert!(!source.contains("TZID=UTC"));
+    }
+
+    fn named_event(start: &str, end: &str) -> CreateEvent {
+        CreateEvent {
+            title: "London".into(),
+            start: CalendarValue::DateTime {
+                value: start.into(),
+                tzid: Some("Europe/London".into()),
+            },
+            end: CalendarValue::DateTime {
+                value: end.into(),
+                tzid: Some("Europe/London".into()),
+            },
+            location: String::new(),
+            url: None,
+            notes: String::new(),
+            recurrence: None,
+            alarm_minutes_before: None,
+        }
+    }
+
+    #[test]
+    fn named_timezone_create_accepts_matching_winter_and_dst_offsets() {
+        let winter = create_ics(
+            "winter",
+            &named_event("2026-01-15T09:00:00+00:00", "2026-01-15T10:00:00+00:00"),
+        )
+        .unwrap();
+        assert!(winter.contains("DTSTART;TZID=Europe/London:20260115T090000"));
+        let summer = create_ics(
+            "summer",
+            &named_event("2026-07-15T09:00:00+01:00", "2026-07-15T10:00:00+01:00"),
+        )
+        .unwrap();
+        assert!(summer.contains("DTSTART;TZID=Europe/London:20260715T090000"));
+    }
+
+    #[test]
+    fn named_timezone_create_rejects_gap_and_inconsistent_offset() {
+        let gap = create_ics(
+            "gap",
+            &named_event("2026-03-29T01:30:00+00:00", "2026-03-29T03:30:00+01:00"),
+        )
+        .unwrap_err();
+        assert!(gap.contains("does not exist"), "{gap}");
+        let mismatch = create_ics(
+            "mismatch",
+            &named_event("2026-07-15T09:00:00+00:00", "2026-07-15T10:00:00+00:00"),
+        )
+        .unwrap_err();
+        assert!(mismatch.contains("inconsistent"), "{mismatch}");
+    }
+
+    #[test]
+    fn named_timezone_create_preserves_either_valid_ambiguous_offset() {
+        for (offset, expected_utc) in [("+01:00", 0), ("+00:00", 1)] {
+            let source = create_ics(
+                "ambiguous",
+                &named_event(
+                    &format!("2026-10-25T01:30:00{offset}"),
+                    "2026-10-25T02:30:00+00:00",
+                ),
+            )
+            .unwrap();
+            assert!(source.contains("DTSTART;TZID=Europe/London;X-ITSY-UTC-OFFSET="));
+            let parsed = parse(&source).unwrap();
+            assert_eq!(parsed.events[0].start.instant().hour(), expected_utc);
+            assert_eq!(
+                parsed.events[0].start.wire(),
+                CalendarValue::DateTime {
+                    value: if offset == "+00:00" {
+                        "2026-10-25T01:30:00Z".into()
+                    } else {
+                        format!("2026-10-25T01:30:00{offset}")
+                    },
+                    tzid: Some("Europe/London".into()),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn named_timezone_overlap_recurrence_preserves_fold_and_count() {
+        for (offset, first_utc_hour) in [(3600, 0), (0, 1)] {
+            let source = format!(
+                "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:overlap-{offset}\nDTSTART;TZID=Europe/London;X-ITSY-UTC-OFFSET={offset}:20261025T013000\nDTEND;TZID=Europe/London:20261025T023000\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\nEND:VCALENDAR\n"
+            );
+            let item = parse(&source).unwrap();
+            let starts = recurrence_starts(
+                &item.events[0],
+                "2026-10-25T00:00:00Z".parse().unwrap(),
+                "2026-10-28T00:00:00Z".parse().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(starts.len(), 3);
+            assert_eq!(starts[0].instant().hour(), first_utc_hour);
+            assert_eq!(
+                starts
+                    .iter()
+                    .map(|start| match start {
+                        EventTime::DateTime { local, .. } => local.to_string(),
+                        EventTime::Date(_) => unreachable!(),
+                    })
+                    .collect::<Vec<_>>(),
+                [
+                    "2026-10-25 01:30:00",
+                    "2026-10-26 01:30:00",
+                    "2026-10-27 01:30:00",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn deleting_selected_overlap_occurrence_preserves_exdate_fold() {
+        let source = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:overlap-delete\nDTSTART;TZID=Europe/London;X-ITSY-UTC-OFFSET=0:20261025T013000\nDTEND;TZID=Europe/London:20261025T023000\nRRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\nEND:VCALENDAR\n";
+        let updated =
+            delete_occurrence(source, "overlap-delete", "2026-10-25T01:30:00+00:00").unwrap();
+        assert!(updated.contains("EXDATE;TZID=Europe/London;X-ITSY-UTC-OFFSET=0:20261025T013000"));
+        let item = parse(&updated).unwrap();
+        let starts = recurrence_starts(
+            &item.events[0],
+            "2026-10-25T00:00:00Z".parse().unwrap(),
+            "2026-10-28T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[0].recurrence_wire(), "2026-10-26T01:30:00Z");
     }
 
     #[test]

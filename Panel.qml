@@ -256,7 +256,7 @@ Item {
       start = { kind: "date", value: startDate, tzid: null }
       end = { kind: "date", value: CalendarLogic.dateKey(CalendarLogic.addDays(CalendarLogic.parseDateKey(endDate), 1)), tzid: null }
     } else {
-      if (!CalendarLogic.isIanaTimezone(service.localTimezone)) { errorMessage = "The Calendar Engine has not reported the local IANA timezone. Refresh calendars or run Doctor, then try again."; errorDialog.opened = true; return }
+      if (!CalendarLogic.engineTimezone(service.localTimezone)) { errorMessage = "The Calendar Engine has not reported the local IANA timezone. Refresh calendars or run Doctor, then try again."; errorDialog.opened = true; return }
       start = localDateTimeValue(createStart.text); end = localDateTimeValue(createEnd.text)
       if (!start || !end || new Date(end.value) <= new Date(start.value)) return
     }

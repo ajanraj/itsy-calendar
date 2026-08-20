@@ -4,6 +4,9 @@ One-shot JSON calendar boundary documented in `../docs/calendar-engine-protocol.
 
 Doctor and snapshot results expose the detected IANA zone as `localTimezone`. On occurrence
 values, `tzid: "UTC"` is canonical UTC while `tzid: null` is floating wall time.
+Named-timezone creation validates the submitted offset against its TZID. For a DST overlap, the
+engine records the selected offset in an `X-ITSY-UTC-OFFSET` parameter so snapshots round-trip the
+chosen occurrence; nonexistent wall times and mismatched offsets are rejected before writing.
 
 Calendar parsing uses calcard for structural validation and explicit typed validation at the
 protocol boundary. Recurrence expansion uses `rrule`; inline `VTIMEZONE` definitions are resolved

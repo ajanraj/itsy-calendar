@@ -471,7 +471,7 @@ fn io_error(error: std::io::Error) -> EngineError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{CalendarValue, CreateEvent};
+    use crate::protocol::{CalendarValue, CreateEvent, CreateRecurrence, Frequency};
     use std::os::unix::fs::PermissionsExt;
 
     fn calendar_store() -> (tempfile::TempDir, String, Calendar) {
@@ -678,6 +678,107 @@ mod tests {
         );
         assert!(data["occurrences"][0]["start"]["tzid"].is_null());
         assert!(data["localTimezone"].as_str().is_some());
+    }
+
+    #[test]
+    fn all_day_create_with_until_snapshots_inclusive_occurrences() {
+        let (_guard, root, calendar) = calendar_store();
+        let event = CreateEvent {
+            title: "Daily".into(),
+            start: CalendarValue::Date {
+                value: "2026-08-18".into(),
+            },
+            end: CalendarValue::Date {
+                value: "2026-08-19".into(),
+            },
+            location: String::new(),
+            url: None,
+            notes: String::new(),
+            recurrence: Some(CreateRecurrence {
+                frequency: Frequency::Daily,
+                interval: 1,
+                until: Some("2026-08-20".into()),
+            }),
+            alarm_minutes_before: None,
+        };
+        apply(
+            std::slice::from_ref(&root),
+            Mutation::Create {
+                calendar_id: calendar.calendar_id,
+                event,
+            },
+        )
+        .unwrap();
+        let data = snapshot(
+            &[root],
+            None,
+            "2026-08-18T00:00:00Z".parse().unwrap(),
+            "2026-08-21T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let starts: Vec<_> = data["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|occurrence| occurrence["start"]["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(starts, ["2026-08-18", "2026-08-19", "2026-08-20"]);
+        assert!(data["diagnostics"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn recurring_create_preserves_selected_dst_overlap_fold() {
+        let (_guard, root, calendar) = calendar_store();
+        let event = CreateEvent {
+            title: "Overlap".into(),
+            start: CalendarValue::DateTime {
+                value: "2026-10-25T01:30:00+00:00".into(),
+                tzid: Some("Europe/London".into()),
+            },
+            end: CalendarValue::DateTime {
+                value: "2026-10-25T02:30:00+00:00".into(),
+                tzid: Some("Europe/London".into()),
+            },
+            location: String::new(),
+            url: None,
+            notes: String::new(),
+            recurrence: Some(CreateRecurrence {
+                frequency: Frequency::Daily,
+                interval: 1,
+                until: Some("2026-10-27T23:59:00+00:00".into()),
+            }),
+            alarm_minutes_before: None,
+        };
+        apply(
+            std::slice::from_ref(&root),
+            Mutation::Create {
+                calendar_id: calendar.calendar_id,
+                event,
+            },
+        )
+        .unwrap();
+        let data = snapshot(
+            &[root],
+            None,
+            "2026-10-25T00:00:00Z".parse().unwrap(),
+            "2026-10-28T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let starts: Vec<_> = data["occurrences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|occurrence| occurrence["start"]["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            starts,
+            [
+                "2026-10-25T01:30:00Z",
+                "2026-10-26T01:30:00Z",
+                "2026-10-27T01:30:00Z",
+            ]
+        );
+        assert!(data["diagnostics"].as_array().unwrap().is_empty());
     }
 
     #[test]

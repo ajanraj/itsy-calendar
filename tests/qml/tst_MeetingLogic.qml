@@ -69,4 +69,17 @@ TestCase {
     verify(!MeetingLogic.handlerAvailable(0, ""))
     verify(!MeetingLogic.handlerAvailable(1, "zoom.desktop"))
   }
+
+  function test_httpLinksAreRecognizedButNeverNativeConverted() {
+    var zoom = "http://agency.zoom.us/j/123"
+    var teams = "http://teams.microsoft.com/l/meetup-join/abc"
+    var chime = "http://chime.aws/1234567890"
+    compare(MeetingLogic.firstMatch(zoom), zoom)
+    compare(MeetingLogic.firstMatch(teams), teams)
+    compare(MeetingLogic.firstMatch(chime), chime)
+    compare(MeetingLogic.nativeHandoff(zoom), null)
+    compare(MeetingLogic.nativeHandoff(teams), null)
+    compare(MeetingLogic.nativeHandoff(chime), null)
+    compare(MeetingLogic.handoffTarget(zoom, true), zoom)
+  }
 }
