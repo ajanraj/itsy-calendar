@@ -32,6 +32,7 @@ Item {
   property var hoverOccurrence: null
   property var pendingDelete: null
   property var agendaContextOccurrence: null
+  property bool attendeesExpanded: false
   property string pendingShortcut: ""
   property bool deleteRunning: false
   property string repeatDigits: ""
@@ -68,7 +69,7 @@ Item {
       locationLink: CalendarLogic.firstLink(occurrence.location),
       recurrenceText: CalendarLogic.recurrenceSummary(occurrence.recurrence),
       organizerText: occurrence.organizer ? String(organizer.name || organizer.email || "") : "",
-      attendeesText: attendeeNames.join("\n"),
+      attendeesText: (attendeesExpanded ? attendeeNames : attendeeNames.slice(0, 5)).join("\n"),
       attendeeCount: attendeeNames.length,
       notes: String(occurrence.notes || ""),
       status: CalendarLogic.statusSummary(occurrence.status),
@@ -130,6 +131,7 @@ Item {
         if (String(occurrence.itemId || "") === String(payload.itemId)
             && String(occurrence.recurrenceId || "") === String(payload.recurrenceId || "")) {
           detailOccurrence = occurrence
+          attendeesExpanded = false
           mode = "details"
           break
         }
@@ -375,7 +377,7 @@ Item {
     confirmDialog.opened = true
   }
 
-  function showDetails(occurrence) { detailOccurrence = occurrence; mode = "details" }
+  function showDetails(occurrence) { detailOccurrence = occurrence; attendeesExpanded = false; mode = "details" }
   function copyOccurrence(occurrence) {
     if (!occurrence || copyProc.running) return
     var interval = occurrence.start.kind === "date" ? occurrence.start.value
@@ -725,8 +727,7 @@ Item {
                     visible: !!root.detailView.joinLink
                     text: "Join Meeting"
                     bordered: true
-                    foreground: Color.accent
-                    background: Util.alpha(Color.accent, 0.12)
+                    selected: true
                     focusable: true
                     onClicked: root.service.openMeeting(root.detailView.joinLink)
                   }
@@ -781,6 +782,13 @@ Item {
                     spacing: Style.space(4)
                     Text { text: ("Attendees" + (root.detailView.attendeeCount ? " · " + root.detailView.attendeeCount : "")).toUpperCase(); color: Util.alpha(Color.foreground, 0.58); font.pixelSize: Style.font.caption; font.bold: true }
                     Text { width: parent.width; text: root.detailView.attendeesText; color: Color.foreground; wrapMode: Text.WordWrap }
+                    Button {
+                      visible: root.detailView.attendeeCount > 5
+                      text: root.attendeesExpanded ? "Show fewer" : "Show all " + root.detailView.attendeeCount
+                      leftAlign: true
+                      focusable: true
+                      onClicked: root.attendeesExpanded = !root.attendeesExpanded
+                    }
                   }
                 }
 
