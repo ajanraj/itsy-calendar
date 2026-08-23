@@ -678,7 +678,7 @@ Item {
 
           Item {
             implicitHeight: createColumn.implicitHeight
-            QQC.ScrollView { anchors.fill: parent; QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff; Column { id: createColumn; width: parent.width; spacing: Style.space(8)
+            QQC.ScrollView { id: createScroll; anchors.fill: parent; contentWidth: availableWidth; contentHeight: createColumn.implicitHeight; QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff; Column { id: createColumn; width: createScroll.availableWidth; spacing: Style.space(8)
               RowLayout {
                 width: parent.width
                 Button { text: "Cancel"; focusable: true; onClicked: root.mode = "calendar" }
@@ -730,7 +730,7 @@ Item {
 
           Item {
             implicitHeight: settingsScroll.implicitHeight
-            QQC.ScrollView { id: settingsScroll; anchors.fill: parent; QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff; Column { id: settingsColumn; width: parent.width; spacing: Style.space(8)
+            QQC.ScrollView { id: settingsScroll; anchors.fill: parent; contentWidth: availableWidth; contentHeight: settingsColumn.implicitHeight; QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff; Column { id: settingsColumn; width: settingsScroll.availableWidth; spacing: Style.space(8)
               RowLayout {
                 width: parent.width
                 Button { text: "‹ Back"; focusable: true; onClicked: root.mode = "calendar" }
