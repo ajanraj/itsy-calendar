@@ -44,6 +44,32 @@ Item {
   readonly property var gridDays: CalendarLogic.continuousGrid(viewYear, viewMonth, rowCount, firstWeekday, selectedKey, CalendarLogic.dateKey(today))
   readonly property var agenda: service ? CalendarLogic.agendaDays(service.visibleOccurrences, selectedKey, Number(settings.agendaDays || 0), settings.showEmptyDays === true, service.calendars) : []
   readonly property var agendaRows: CalendarLogic.flattenAgenda(agenda)
+  readonly property var detailView: {
+    var occurrence = detailOccurrence || {}
+    var start = occurrence.start || { kind: "date", value: "" }
+    var end = occurrence.end || { kind: "date", value: "" }
+    var organizer = occurrence.organizer || {}
+    var attendees = Array.isArray(occurrence.attendees) ? occurrence.attendees : []
+    var dateText = ""
+    if (detailOccurrence) {
+      dateText = start.kind === "date" ? "All day"
+        : Qt.formatDateTime(CalendarLogic.localDate(start), "dddd d MMMM · HH:mm") + "–" + Qt.formatTime(CalendarLogic.localDate(end), "HH:mm")
+    }
+    return {
+      present: !!detailOccurrence,
+      title: String(occurrence.title || ""),
+      dateText: dateText,
+      location: String(occurrence.location || ""),
+      recurrenceText: occurrence.recurrence ? JSON.stringify(occurrence.recurrence) : "",
+      organizerText: occurrence.organizer ? String(organizer.name || organizer.email || "***") : "",
+      attendeesText: attendees.map(function(person) { return person.name || person.email || "***" }).join(", "),
+      notes: String(occurrence.notes || ""),
+      status: String(occurrence.status || ""),
+      url: String(occurrence.url || ""),
+      sourceWritable: occurrence.sourceWritable === true,
+      recurrenceId: String(occurrence.recurrenceId || "")
+    }
+  }
   readonly property var targetScreen: {
     var screens = Quickshell.screens || []
     for (var i = 0; i < screens.length; i++) if (String(screens[i].name || "") === targetScreenName) return screens[i]
@@ -619,26 +645,26 @@ Item {
               RowLayout {
                 width: parent.width
                 Button { text: "‹ Back"; focusable: true; onClicked: root.mode = "calendar" }
-                Text { Layout.fillWidth: true; text: root.detailOccurrence ? String(root.detailOccurrence.title || "Untitled") : ""; color: Color.foreground; font.pixelSize: Style.font.title; font.bold: true; wrapMode: Text.WordWrap }
+                Text { Layout.fillWidth: true; text: root.detailView.present ? (root.detailView.title || "Untitled") : ""; color: Color.foreground; font.pixelSize: Style.font.title; font.bold: true; wrapMode: Text.WordWrap }
               }
-              Text { width: parent.width; text: root.detailOccurrence ? (root.detailOccurrence.start.kind === "date" ? "All day" : Qt.formatDateTime(CalendarLogic.localDate(root.detailOccurrence.start), "dddd d MMMM · HH:mm") + "–" + Qt.formatTime(CalendarLogic.localDate(root.detailOccurrence.end), "HH:mm")) : ""; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: root.detailOccurrence ? !!root.detailOccurrence.location : false; text: root.detailOccurrence ? "Location · " + root.detailOccurrence.location : ""; color: Color.foreground; wrapMode: Text.WordWrap }
-              Button { width: parent.width; visible: root.detailOccurrence ? !!CalendarLogic.firstLink(root.detailOccurrence.location) : false; text: "Open Location Link"; focusable: true; onClicked: root.openUri(root.detailOccurrence.location) }
-              Text { width: parent.width; visible: root.detailOccurrence ? !!root.detailOccurrence.recurrence : false; text: root.detailOccurrence ? "Repeats · " + JSON.stringify(root.detailOccurrence.recurrence) : ""; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: root.detailOccurrence ? !!root.detailOccurrence.organizer : false; text: root.detailOccurrence ? "Organizer · " + (root.detailOccurrence.organizer.name || root.detailOccurrence.organizer.email || "***") : ""; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: root.detailOccurrence ? !!(root.detailOccurrence.attendees && root.detailOccurrence.attendees.length) : false; text: root.detailOccurrence ? "Attendees · " + root.detailOccurrence.attendees.map(function(person) { return person.name || person.email || "***" }).join(", ") : ""; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: root.detailOccurrence ? !!root.detailOccurrence.notes : false; text: root.detailOccurrence ? root.detailOccurrence.notes : ""; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: root.detailOccurrence ? !!root.detailOccurrence.status : false; text: root.detailOccurrence ? "Status · " + root.detailOccurrence.status : ""; color: Color.foreground; wrapMode: Text.WordWrap }
-              Button { width: parent.width; visible: root.detailOccurrence ? !!CalendarLogic.firstLink(root.detailOccurrence.url) : false; text: root.detailOccurrence ? root.detailOccurrence.url : ""; focusable: true; Accessible.name: "Open event URL"; onClicked: root.openUri(root.detailOccurrence.url) }
+              Text { width: parent.width; text: root.detailView.dateText; color: Color.foreground; wrapMode: Text.WordWrap }
+              Text { width: parent.width; visible: !!root.detailView.location; text: "Location · " + root.detailView.location; color: Color.foreground; wrapMode: Text.WordWrap }
+              Button { width: parent.width; visible: !!CalendarLogic.firstLink(root.detailView.location); text: "Open Location Link"; focusable: true; onClicked: root.openUri(root.detailView.location) }
+              Text { width: parent.width; visible: !!root.detailView.recurrenceText; text: "Repeats · " + root.detailView.recurrenceText; color: Color.foreground; wrapMode: Text.WordWrap }
+              Text { width: parent.width; visible: !!root.detailView.organizerText; text: "Organizer · " + root.detailView.organizerText; color: Color.foreground; wrapMode: Text.WordWrap }
+              Text { width: parent.width; visible: !!root.detailView.attendeesText; text: "Attendees · " + root.detailView.attendeesText; color: Color.foreground; wrapMode: Text.WordWrap }
+              Text { width: parent.width; visible: !!root.detailView.notes; text: root.detailView.notes; color: Color.foreground; wrapMode: Text.WordWrap }
+              Text { width: parent.width; visible: !!root.detailView.status; text: "Status · " + root.detailView.status; color: Color.foreground; wrapMode: Text.WordWrap }
+              Button { width: parent.width; visible: !!CalendarLogic.firstLink(root.detailView.url); text: root.detailView.url; focusable: true; Accessible.name: "Open event URL"; onClicked: root.openUri(root.detailView.url) }
               RowLayout {
                 width: parent.width
                 Button { text: "Open in Calendar"; visible: !!root.settings.externalCalendar; focusable: true; onClicked: root.service.openExternal(root.selectedKey, root.detailOccurrence) }
                 Item { Layout.fillWidth: true }
-                Button { text: root.deleteRunning ? "Deleting…" : "Delete"; visible: root.detailOccurrence ? root.detailOccurrence.sourceWritable === true : false; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDelete(root.detailOccurrence) }
+                Button { text: root.deleteRunning ? "Deleting…" : "Delete"; visible: root.detailView.sourceWritable; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDelete(root.detailOccurrence) }
               }
               Button { text: "Join Meeting"; visible: root.detailOccurrence ? MeetingLogic.joinState(root.detailOccurrence, root.today, root.settings.keepMeetingJoinAfterEnd === true).visible : false; enabled: root.detailOccurrence ? MeetingLogic.joinState(root.detailOccurrence, root.today, root.settings.keepMeetingJoinAfterEnd === true).enabled : false; focusable: true; onClicked: root.service.openMeeting(MeetingLogic.meetingLink(root.detailOccurrence)) }
               Button { text: "Copy"; focusable: true; onClicked: root.copyDetails() }
-              Button { text: "Delete this and future occurrences"; visible: root.detailOccurrence ? root.detailOccurrence.sourceWritable === true && !!root.detailOccurrence.recurrenceId : false; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDeleteFuture(root.detailOccurrence) }
+              Button { text: "Delete this and future occurrences"; visible: root.detailView.sourceWritable && !!root.detailView.recurrenceId; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDeleteFuture(root.detailOccurrence) }
             }
           }
 
