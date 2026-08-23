@@ -79,7 +79,6 @@ Item {
     for (var i = 0; i < screens.length; i++) if (String(screens[i].name || "") === requestedName) return screens[i]
     return screens.length ? screens[0] : null
   }
-  readonly property int cellWidth: Style.space(42)
   readonly property int cellHeight: Style.space(34)
   readonly property int panelWidth: Style.space(430)
   readonly property string barPosition: shell && shell.bar ? String(shell.bar.position || "top") : "top"
@@ -488,6 +487,13 @@ Item {
             implicitHeight: calendarPage.implicitHeight
             Column {
               id: calendarPage
+              readonly property real gridSpacing: Style.space(2)
+              readonly property real weekColumnWidth: root.settings.weekNumbers === true ? Style.space(25) : 0
+              readonly property real dayCellWidth: {
+                var weekGap = weekColumnWidth > 0 ? gridSpacing : 0
+                var available = width - weekColumnWidth - weekGap - gridSpacing * 6
+                return Math.max(Style.space(32), available / 7)
+              }
               width: parent.width
               spacing: Style.space(8)
 
@@ -502,20 +508,21 @@ Item {
 
               Row {
                 width: parent.width
-                spacing: Style.space(2)
+                spacing: calendarPage.gridSpacing
                 Item { visible: root.settings.weekNumbers === true; width: Style.space(25); height: Style.space(20); Text { anchors.centerIn: parent; text: "W"; color: Util.alpha(Color.foreground, 0.55); font.pixelSize: Style.font.caption } }
                 Repeater {
                   model: 7
                   Item {
                     required property int index
-                    width: root.cellWidth; height: Style.space(20)
+                    width: calendarPage.dayCellWidth; height: Style.space(20)
                     Text { anchors.centerIn: parent; text: Qt.locale().dayName(((root.firstWeekday + parent.index) % 7) || 7, Locale.ShortFormat).replace(/\.$/, "").toUpperCase(); color: Util.alpha(Color.foreground, 0.7); font.family: Style.font.family; font.pixelSize: Style.font.caption }
                   }
                 }
               }
 
               Row {
-                spacing: Style.space(2)
+                width: parent.width
+                spacing: calendarPage.gridSpacing
                 Column {
                   visible: root.settings.weekNumbers === true
                   spacing: Style.space(2)
@@ -526,7 +533,7 @@ Item {
                 }
                 Grid {
                   id: calendarGrid
-                  columns: 7; spacing: Style.space(2)
+                  columns: 7; spacing: calendarPage.gridSpacing
                   DragHandler {
                     target: null
                     acceptedButtons: Qt.LeftButton
@@ -537,7 +544,7 @@ Item {
                     DayCell {
                       required property var modelData
                       required property int index
-                      width: root.cellWidth; height: root.cellHeight
+                      width: calendarPage.dayCellWidth; height: root.cellHeight
                       dayData: modelData
                       highlightedColumn: Array.isArray(root.settings.highlightedWeekdays) && root.settings.highlightedWeekdays.indexOf(modelData.date.getDay()) !== -1
                       dots: root.settings.eventDots === false || !root.service ? [] : CalendarLogic.dotColors(root.service.visibleOccurrences, root.service.calendars, modelData.key, root.settings.coloredDots !== false)
