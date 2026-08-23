@@ -439,8 +439,12 @@ Item {
 
       BorderSurface {
         id: panelCard
+        readonly property real activePageHeight: {
+          var page = contentStack.children[contentStack.currentIndex]
+          return page ? page.implicitHeight : 0
+        }
         width: Math.min(root.panelWidth, window.width - Style.space(20))
-        height: Math.min(window.height - Style.space(56), contentStack.implicitHeight + Style.space(28))
+        height: Math.min(window.height - Style.space(56), activePageHeight + Style.space(28))
         x: root.barPosition === "left" ? root.barSize + Style.gapsOut
           : root.barPosition === "right" ? window.width - width - root.barSize - Style.gapsOut
           : Math.max(Style.gapsOut, Math.min(window.width - width - Style.gapsOut, Math.round(root.anchorX - width / 2)))
