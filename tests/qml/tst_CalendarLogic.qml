@@ -130,6 +130,15 @@ TestCase {
     compare(rows[1].occurrence, null)
   }
 
+  function test_timedOccurrencesUseMidnightDayBoundaries() {
+    var morning = {
+      start: {kind:"date-time", value:"2026-08-24T09:30:00+01:00"},
+      end: {kind:"date-time", value:"2026-08-24T10:30:00+01:00"}
+    }
+    verify(!CalendarLogic.occurrenceCoversDate(morning, "2026-08-23"))
+    verify(CalendarLogic.occurrenceCoversDate(morning, "2026-08-24"))
+  }
+
   function test_creationCalendarMustStillBeWritable() {
     var calendars = [{calendarId:"work",writable:true},{calendarId:"holidays",writable:false}]
     verify(CalendarLogic.isWritableCalendar(calendars, "work"))

@@ -234,11 +234,16 @@ function occurrenceStartKey(occurrence) {
 
 function occurrenceCoversDate(occurrence, key) {
   if (!occurrence || !occurrence.start || !occurrence.end) return false
+  if (occurrence.start.kind === "date" && occurrence.end.kind === "date") {
+    if (!parseDateKey(occurrence.start.value) || !parseDateKey(occurrence.end.value) || !parseDateKey(key)) return false
+    return occurrence.start.value <= key && key < occurrence.end.value
+  }
   var start = localDate(occurrence.start), end = localDate(occurrence.end)
   if (!start || !end) return false
-  var day = parseDateKey(key)
-  if (!day) return false
-  var next = addDays(day, 1)
+  var parsed = parseDateKey(key)
+  if (!parsed) return false
+  var day = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())
+  var next = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate() + 1)
   return start < next && end > day
 }
 
