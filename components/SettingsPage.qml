@@ -12,13 +12,47 @@ Item {
   required property var host
   property real maximumHeight: 0
   property bool advancedExpanded: false
+  property string calendarForm: ""
+  property bool calendarFormBusy: false
+  property string calendarFormError: ""
 
   implicitHeight: Math.min(headerColumn.implicitHeight + Style.space(10) + settingsColumn.implicitHeight, maximumHeight)
 
   function reset() {
     advancedExpanded = false
+    calendarForm = ""
+    calendarFormBusy = false
+    calendarFormError = ""
     Qt.callLater(function() {
       if (settingsScroll.contentItem && settingsScroll.contentItem.contentY !== undefined) settingsScroll.contentItem.contentY = 0
+    })
+  }
+
+  function openCalendarForm(form) {
+    calendarForm = calendarForm === form ? "" : form
+    calendarFormError = ""
+  }
+
+  function createLocalCalendar() {
+    calendarFormBusy = true
+    calendarFormError = ""
+    host.service.createCalendar(localCalendarName.text, function(ok, message) {
+      root.calendarFormBusy = false
+      if (!ok) { root.calendarFormError = message; return }
+      localCalendarName.text = ""
+      root.calendarForm = ""
+    })
+  }
+
+  function addUrlCalendar() {
+    calendarFormBusy = true
+    calendarFormError = ""
+    host.service.addUrlCalendar(urlCalendarName.text, urlCalendarAddress.text, function(ok, message) {
+      root.calendarFormBusy = false
+      if (!ok) { root.calendarFormError = message; return }
+      urlCalendarName.text = ""
+      urlCalendarAddress.text = ""
+      root.calendarForm = ""
     })
   }
 
@@ -111,7 +145,7 @@ Item {
             required property var modelData
             width: parent.width
             label: modelData.name
-            description: modelData.writable ? "Writable" : "Read only"
+            description: modelData.source === "url" ? "URL subscription · Read only" : modelData.source === "local" ? "Local · Writable" : modelData.writable ? "Writable" : "Read only"
             checked: Array.isArray(root.host.settings.trackedCalendars) && root.host.settings.trackedCalendars.indexOf(modelData.calendarId) !== -1
             onClicked: {
               var ids = Array.isArray(root.host.settings.trackedCalendars) ? root.host.settings.trackedCalendars.slice() : []
@@ -121,6 +155,41 @@ Item {
             }
           }
         }
+        Row {
+          width: parent.width
+          spacing: Style.space(6)
+          Button { text: "New calendar"; focusable: true; onClicked: root.openCalendarForm("local") }
+          Button { text: "Add URL"; focusable: true; onClicked: root.openCalendarForm("url") }
+        }
+        Column {
+          visible: root.calendarForm === "local"
+          width: parent.width
+          spacing: Style.space(6)
+          Text { text: "NEW LOCAL CALENDAR"; color: Util.alpha(Color.foreground, 0.58); font.pixelSize: Style.font.caption; font.bold: true }
+          TextField { id: localCalendarName; width: parent.width; placeholderText: "Calendar name"; Accessible.name: "New calendar name"; onAccepted: if (text.trim() && !root.calendarFormBusy) root.createLocalCalendar() }
+          RowLayout {
+            width: parent.width
+            Item { Layout.fillWidth: true }
+            Button { text: "Cancel"; enabled: !root.calendarFormBusy; onClicked: root.openCalendarForm("local") }
+            Button { text: root.calendarFormBusy ? "Creating…" : "Create"; enabled: localCalendarName.text.trim() !== "" && !root.calendarFormBusy; onClicked: root.createLocalCalendar() }
+          }
+        }
+        Column {
+          visible: root.calendarForm === "url"
+          width: parent.width
+          spacing: Style.space(6)
+          Text { text: "URL CALENDAR"; color: Util.alpha(Color.foreground, 0.58); font.pixelSize: Style.font.caption; font.bold: true }
+          TextField { id: urlCalendarName; width: parent.width; placeholderText: "Calendar name"; Accessible.name: "URL calendar name" }
+          TextField { id: urlCalendarAddress; width: parent.width; placeholderText: "HTTPS or webcal URL"; Accessible.name: "Calendar URL"; onAccepted: if (urlCalendarName.text.trim() && text.trim() && !root.calendarFormBusy) root.addUrlCalendar() }
+          Text { width: parent.width; text: "Subscriptions are read only and refresh every 15 minutes."; color: Util.alpha(Color.foreground, 0.55); font.pixelSize: Style.font.caption; wrapMode: Text.WordWrap }
+          RowLayout {
+            width: parent.width
+            Item { Layout.fillWidth: true }
+            Button { text: "Cancel"; enabled: !root.calendarFormBusy; onClicked: root.openCalendarForm("url") }
+            Button { text: root.calendarFormBusy ? "Adding…" : "Add"; enabled: urlCalendarName.text.trim() !== "" && urlCalendarAddress.text.trim() !== "" && !root.calendarFormBusy; onClicked: root.addUrlCalendar() }
+          }
+        }
+        Text { visible: root.calendarFormError !== ""; width: parent.width; text: root.calendarFormError; color: Color.urgent; font.pixelSize: Style.font.caption; wrapMode: Text.WordWrap }
       }
 
       SettingsSection {
@@ -179,7 +248,7 @@ Item {
           width: parent.width
           spacing: Style.space(6)
           Button { text: "Go to Date"; focusable: true; onClicked: root.host.mode = "goto" }
-          Button { text: "Sync Now"; visible: !!root.host.settings.syncCommand; focusable: true; onClicked: root.host.service.runSync(true) }
+          Button { text: "Sync Now"; visible: !!root.host.settings.syncCommand || (root.host.service && root.host.service.calendars.some(function(calendar) { return calendar.source === "url" })); focusable: true; onClicked: root.host.service.runSync(true) }
           Button { text: "Date & Time"; focusable: true; onClicked: Quickshell.execDetached(["omarchy-menu-timezone"]) }
         }
         Row {

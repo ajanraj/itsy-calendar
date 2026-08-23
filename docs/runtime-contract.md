@@ -7,6 +7,7 @@ XDG defaults are used only when their environment variables are absent.
 | Purpose | Path |
 |---|---|
 | Calendar Engine | `$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine` |
+| Managed Calendar Store | `$XDG_DATA_HOME/itsy-calendar/calendars` |
 | Setup journal | `$XDG_STATE_HOME/itsy-calendar/setup.json` |
 | Runtime state | `$XDG_STATE_HOME/itsy-calendar/runtime.json` |
 | Installed setup helper | `~/.config/omarchy/plugins/io.github.ajanraj.itsy-calendar/setup` |
@@ -14,6 +15,11 @@ XDG defaults are used only when their environment variables are absent.
 User-facing settings live inline on the bar entry in Omarchy's `shell.json`.
 The setup journal and runtime state are separate because disabling or repairing
 system integration must not erase alert history or user preferences.
+
+The managed store always contains the idempotently created Personal calendar.
+Additional local calendars and URL subscriptions also live there. A URL source
+is kept in a mode-`0600` metadata file inside its read-only calendar directory;
+it is never written to the shell configuration or runtime diagnostics.
 
 `myCalendarEmails` is an optional normalized list used only to match the local
 user against ICS `ATTENDEE` addresses. An empty list disables current-user

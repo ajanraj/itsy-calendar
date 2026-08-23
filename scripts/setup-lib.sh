@@ -9,7 +9,7 @@ IFS=$'\n\t'
 
 SETUP_VERSION=1
 PLUGIN_ID="io.github.ajanraj.itsy-calendar"
-ENGINE_VERSION="0.1.0"
+ENGINE_VERSION="0.2.0"
 ENGINE_BINARY_NAME="itsy-calendar-engine"
 STOCK_CLOCK_ID="omarchy.clock"
 ENGINE_RELEASE_REPOSITORY="https://github.com/ajanraj/itsy-calendar"
@@ -1682,9 +1682,20 @@ perform_install_engine_only() {
   require_setup_prerequisites
   if [[ -f $journal_path ]]; then
     load_journal
-    [[ $journal_status == engine-only ]] || die "setup journal already owns a full installation"
+    case "$journal_status" in
+      installed | disabled | engine-only) ;;
+      *) die "cannot update Calendar Engine with setup journal status $journal_status" ;;
+    esac
     compare_engine_owned
-    log "Calendar Engine is already installed"
+    local retained_status=$journal_status
+    if [[ -n ${engine_local_path:-} ]]; then
+      install_local_engine
+    else
+      download_and_verify_engine
+    fi
+    engine_owned_hash=$ENGINE_NEW_HASH
+    write_journal "$retained_status"
+    log "Calendar Engine updated"
     return 0
   fi
   initialize_snapshots

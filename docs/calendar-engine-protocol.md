@@ -8,7 +8,7 @@ error. QML treats every identifier and calendar value as opaque.
 ## Envelope
 
 Every request contains `"protocol": 1` and one of the operations `doctor`,
-`snapshot`, or `apply`.
+`snapshot`, `apply`, or `manage`.
 
 Success:
 
@@ -40,7 +40,7 @@ path. A calendar is writable only when the engine can safely create and
 atomically replace files inside it.
 
 ```json
-{"engineVersion":"0.1.0","localTimezone":"Europe/London","capabilities":{"create":true,"delete":true,"deleteOccurrence":true,"deleteFuture":true,"detachedOverrides":true,"vtimezone":true},"calendars":[{"calendarId":"opaque","path":"/absolute/vdir","name":"Personal","writable":true,"color":"#7aa2f7"}],"diagnostics":[]}
+{"engineVersion":"0.2.0","localTimezone":"Europe/London","capabilities":{"create":true,"delete":true,"deleteOccurrence":true,"deleteFuture":true,"detachedOverrides":true,"vtimezone":true,"manageCalendars":true,"urlSubscriptions":true},"calendars":[{"calendarId":"opaque","path":"/absolute/vdir","name":"Personal","writable":true,"color":"#7aa2f7","source":"local"}],"diagnostics":[]}
 ```
 
 A calendar containing `.itsy-calendar-read-only` reports `writable: false`
@@ -96,3 +96,40 @@ The success result is a receipt:
 ```json
 {"mutation":"create","calendarId":"opaque","itemId":"opaque","uid":"opaque"}
 ```
+
+## `manage`
+
+Management is limited to one absolute plugin-owned `storeRoot`. It does not
+modify other configured store roots.
+
+Ensure the idempotent writable Personal calendar:
+
+```json
+{"protocol":1,"op":"manage","storeRoot":"/home/me/.local/share/itsy-calendar/calendars","action":{"type":"ensureDefault"}}
+```
+
+Create another writable local calendar:
+
+```json
+{"protocol":1,"op":"manage","storeRoot":"/home/me/.local/share/itsy-calendar/calendars","action":{"type":"createCalendar","name":"Projects"}}
+```
+
+Add a read-only URL subscription. Only HTTPS and webcal URLs are accepted;
+webcal is normalized to HTTPS. The engine downloads through a fixed `curl`
+argument list, limits feeds to 20 MiB, validates iCalendar data before making
+the directory visible, and never includes the source URL in diagnostics.
+
+```json
+{"protocol":1,"op":"manage","storeRoot":"/home/me/.local/share/itsy-calendar/calendars","action":{"type":"addSubscription","name":"Holidays","url":"https://example.com/holidays.ics"}}
+```
+
+Refresh every managed URL subscription:
+
+```json
+{"protocol":1,"op":"manage","storeRoot":"/home/me/.local/share/itsy-calendar/calendars","action":{"type":"syncSubscriptions"}}
+```
+
+Creation responses contain the discovered calendar object. Sync returns a
+count and isolated diagnostics. A failed refresh leaves the last valid feed in
+place. URL feeds may contain multiple UIDs; snapshots derive a distinct opaque
+Calendar Item identifier for each UID.

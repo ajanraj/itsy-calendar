@@ -24,6 +24,12 @@ pub enum Request {
         store_roots: Vec<String>,
         mutation: Mutation,
     },
+    Manage {
+        protocol: u32,
+        #[serde(rename = "storeRoot")]
+        store_root: String,
+        action: ManageAction,
+    },
 }
 
 impl Request {
@@ -31,9 +37,19 @@ impl Request {
         match self {
             Self::Doctor { protocol, .. }
             | Self::Snapshot { protocol, .. }
-            | Self::Apply { protocol, .. } => *protocol,
+            | Self::Apply { protocol, .. }
+            | Self::Manage { protocol, .. } => *protocol,
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ManageAction {
+    EnsureDefault,
+    CreateCalendar { name: String },
+    AddSubscription { name: String, url: String },
+    SyncSubscriptions,
 }
 
 #[derive(Debug, Deserialize)]

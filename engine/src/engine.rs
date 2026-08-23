@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, OpenOptions},
     io::Write,
     path::Path,
@@ -26,6 +26,8 @@ struct Capabilities {
     delete_future: bool,
     detached_overrides: bool,
     vtimezone: bool,
+    manage_calendars: bool,
+    url_subscriptions: bool,
 }
 
 impl Capabilities {
@@ -37,6 +39,8 @@ impl Capabilities {
             delete_future: true,
             detached_overrides: true,
             vtimezone: true,
+            manage_calendars: true,
+            url_subscriptions: true,
         }
     }
 }
@@ -90,6 +94,9 @@ pub fn handle(request: Request) -> Result<serde_json::Value, EngineError> {
             mutation,
             ..
         } => apply(&store_roots, mutation),
+        Request::Manage {
+            store_root, action, ..
+        } => crate::management::handle(&store_root, action),
     }
 }
 
@@ -166,15 +173,29 @@ fn snapshot(
                 }
             };
             let item_id = store::opaque_id("item", path.as_os_str().as_encoded_bytes());
-            if let Err(error) = expand_item(
-                calendar,
-                &item_id,
-                &item.events,
-                start,
-                end,
-                &mut occurrences,
-            ) {
-                diagnostics.push(ics::diagnostics_for(error, path));
+            let mut groups: BTreeMap<&str, Vec<Event>> = BTreeMap::new();
+            for event in &item.events {
+                groups.entry(&event.uid).or_default().push(event.clone());
+            }
+            for (uid, events) in groups {
+                let grouped_item_id = if events.len() == item.events.len() {
+                    item_id.clone()
+                } else {
+                    let mut identity = path.as_os_str().as_encoded_bytes().to_vec();
+                    identity.push(0);
+                    identity.extend_from_slice(uid.as_bytes());
+                    store::opaque_id("item-event", identity)
+                };
+                if let Err(error) = expand_item(
+                    calendar,
+                    &grouped_item_id,
+                    &events,
+                    start,
+                    end,
+                    &mut occurrences,
+                ) {
+                    diagnostics.push(ics::diagnostics_for(error, path.clone()));
+                }
             }
         }
     }
@@ -543,6 +564,27 @@ mod tests {
         assert_eq!(data["occurrences"].as_array().unwrap().len(), 1);
         assert_eq!(data["diagnostics"].as_array().unwrap().len(), 1);
         assert_eq!(data["occurrences"][0]["start"]["kind"], "date");
+    }
+
+    #[test]
+    fn subscription_feed_with_multiple_uids_produces_distinct_items() {
+        let (_guard, root, calendar) = calendar_store();
+        fs::write(
+            calendar.path.join("feed.ics"),
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:first@example\nDTSTART:20260818T090000Z\nDTEND:20260818T100000Z\nSUMMARY:First\nEND:VEVENT\nBEGIN:VEVENT\nUID:second@example\nDTSTART:20260819T090000Z\nDTEND:20260819T100000Z\nSUMMARY:Second\nEND:VEVENT\nEND:VCALENDAR\n",
+        )
+        .unwrap();
+        let data = snapshot(
+            &[root],
+            None,
+            "2026-08-18T00:00:00Z".parse().unwrap(),
+            "2026-08-20T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        let occurrences = data["occurrences"].as_array().unwrap();
+        assert_eq!(occurrences.len(), 2);
+        assert_ne!(occurrences[0]["itemId"], occurrences[1]["itemId"]);
+        assert!(data["diagnostics"].as_array().unwrap().is_empty());
     }
 
     #[test]

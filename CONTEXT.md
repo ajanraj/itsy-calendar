@@ -20,6 +20,14 @@ _Avoid_: Upstream latest, rolling parity
 The local collection of per-calendar vdirs containing the calendar records Itsy Calendar reads and writes.
 _Avoid_: Account, provider, remote calendar
 
+**Managed Calendar**:
+A calendar owned by Itsy Calendar, either a writable local calendar or a read-only URL Calendar.
+_Avoid_: Built-in calendar, internal calendar
+
+**URL Calendar**:
+A read-only Managed Calendar whose records come from one HTTPS or webcal subscription.
+_Avoid_: Synced calendar, web calendar
+
 **Tracked Calendar**:
 A calendar selected for display, Calendar Alerts, and meeting activity. Calendars in the Calendar Store need not be tracked.
 _Avoid_: Enabled calendar, active calendar
@@ -41,7 +49,7 @@ A calendar date and time without a timezone, interpreted in the user's current s
 _Avoid_: Local time, timezone-less time
 
 **Calendar Sync**:
-The external process that moves changes between the Calendar Store and remote calendar providers, normally vdirsyncer.
+The external process that moves changes between the Calendar Store and authenticated remote calendar providers, normally vdirsyncer. URL Calendar refresh is distinct from Calendar Sync.
 _Avoid_: Account integration, built-in sync
 
 **Calendar Alert**:
@@ -57,7 +65,7 @@ An open calendar panel that remains visible across focus and application changes
 _Avoid_: Persistent window, always-on-top mode
 
 **Calendar Provider**:
-A remote calendar service whose records reach Itsy Calendar through Calendar Sync. Provider identity does not change Itsy Calendar's behavior.
+A remote calendar service whose authenticated records reach Itsy Calendar through Calendar Sync. Provider identity does not change Itsy Calendar's behavior.
 _Avoid_: Backend, account type
 
 **External Calendar**:

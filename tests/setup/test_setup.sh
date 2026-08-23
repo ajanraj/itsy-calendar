@@ -95,6 +95,13 @@ assert_file "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua"
 grep -Fqx -- 'require("hypr.itsy-calendar")' "$XDG_CONFIG_HOME/hypr/bindings.lua"
 grep -Fqx -- 'hl.unbind(key)' "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua"
 
+# Engine-only updates preserve a full installation while advancing the
+# compare-and-swap hash used by doctor, disable, and uninstall.
+"$SETUP" install-engine --engine-path /bin/false >/dev/null
+assert_eq "$(sha256sum "$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine" | awk '{print $1}')" "$(sha256sum /bin/false | awk '{print $1}')"
+assert_eq "$(jq -r '.status' "$XDG_STATE_HOME/itsy-calendar/setup.json")" installed
+assert_eq "$(jq -r '.engine.ownedSha256' "$XDG_STATE_HOME/itsy-calendar/setup.json")" "$(sha256sum /bin/false | awk '{print $1}')"
+
 # Shortcut updates normalize safe chords, reject shell/Lua syntax, and only
 # mutate the uniquely owned fragment.
 "$SETUP" shortcut 'ctrl + super + d' >/dev/null
@@ -324,9 +331,9 @@ assert_file "$XDG_STATE_HOME/itsy-calendar/setup.json"
 
 # check-update is a machine-readable, non-mutating verb.
 new_fixture update
-export ITSY_CALENDAR_LATEST_VERSION=0.1.0
+export ITSY_CALENDAR_LATEST_VERSION=0.2.0
 update_output=$($SETUP check-update)
-assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.1.0","latest":"0.1.0","available":false}}'
+assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.2.0","latest":"0.2.0","available":false}}'
 assert_eq "$(wc -l <<<"$update_output" | tr -d ' ')" 1
 
 # If a rollback CAS check encounters a concurrent/missing backup, setup keeps

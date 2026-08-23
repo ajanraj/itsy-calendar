@@ -20,6 +20,12 @@ acceptable only when the following outcomes are demonstrated on Omarchy 4.
 - Date-only, floating, UTC, named-timezone, DST-boundary, recurring, excluded,
   and detached occurrences are correct over an inclusive/exclusive range.
 - Creation is limited to the chosen writable Creation Calendar.
+- First startup creates and selects one writable Personal calendar without
+  replacing or untracking existing stores.
+- Calendar management creates additional writable local calendars, rejects
+  duplicate or invalid names, and imports only HTTPS or webcal subscriptions.
+- URL feeds containing multiple event UIDs produce distinct Calendar Items;
+  refresh validates the complete download before replacing cached data.
 - Delete supports non-recurring, one recurring occurrence, and this-and-future
   without corrupting unrelated or unknown ICS data.
 - Engine capabilities describe tested behavior rather than desired behavior.

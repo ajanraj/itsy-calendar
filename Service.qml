@@ -18,6 +18,7 @@ Item {
   readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") || home + "/.local/state"
   readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || home + "/.config"
   readonly property string enginePath: dataHome + "/itsy-calendar/bin/itsy-calendar-engine"
+  readonly property string managedStoreRoot: dataHome + "/itsy-calendar/calendars"
   readonly property string runtimePath: stateHome + "/itsy-calendar/runtime.json"
   readonly property string setupPath: home + "/.config/omarchy/plugins/" + pluginId + "/setup"
   readonly property string customSoundPath: configHome + "/itsy-calendar/beep.mp3"
@@ -31,7 +32,7 @@ Item {
     firstWeekday: -1, highlightedWeekdays: [], trackedCalendars: [],
     creationCalendar: "", storeRoots: [], detailOnHover: false,
     currentMonthOutline: true, externalCalendar: null, syncCommand: null,
-    myCalendarEmails: [],
+    myCalendarEmails: [], managedCalendarInitialized: false,
     checkUpdates: true, textSize: "small", pinned: false,
     globalShortcut: "SUPER + CTRL + ALT + D"
   })
@@ -79,6 +80,8 @@ Item {
   property string requestedAnchorKey: ""
   property string localTimezone: ""
   property var meetingOpenQueue: []
+  property bool calendarBootstrapRequested: false
+  property bool calendarDefaultsPending: false
   readonly property var visibleOccurrences: CalendarLogic.participatingOccurrences(occurrences, settings.myCalendarEmails)
 
   signal showDateRequested(string dateKey)
@@ -130,8 +133,17 @@ Item {
     return configured.filter(function(id) { return known[id] === true })
   }
 
+  function configuredStoreRoots() {
+    var roots = [], seen = {}
+    if (Array.isArray(settings.storeRoots)) settings.storeRoots.forEach(function(path) {
+      var value = String(path)
+      if (value.charAt(0) === "/" && !seen[value]) { seen[value] = true; roots.push(value) }
+    })
+    return roots
+  }
+
   function storeRoots() {
-    return Array.isArray(settings.storeRoots) ? settings.storeRoots.filter(function(path) { return String(path).charAt(0) === "/" }) : []
+    return [managedStoreRoot].concat(configuredStoreRoots().filter(function(path) { return path !== managedStoreRoot }))
   }
 
   function snapshotRequest() {
@@ -151,6 +163,56 @@ Item {
   function refreshForDate(key) { if (CalendarLogic.parseDateKey(key)) requestedAnchorKey = key; refresh() }
   function clearViewAnchor() { requestedAnchorKey = ""; refresh() }
   function doctor(callback) { enqueue({ protocol: 1, op: "doctor", storeRoots: storeRoots() }, "doctor", callback) }
+
+  function manageCalendar(action, kind, callback) {
+    enqueue({ protocol: 1, op: "manage", storeRoot: managedStoreRoot, action: action }, kind || "manage", callback)
+  }
+
+  function bootstrapCalendars() {
+    if (calendarBootstrapRequested) return
+    calendarBootstrapRequested = true
+    manageCalendar({ type: "ensureDefault" }, "bootstrap", function(ok, data, message) {
+      if (!ok) { root.engineError = message; return }
+      root.refresh()
+      root.syncUrlCalendars()
+    })
+  }
+
+  function ensureManagedDefaults() {
+    if (settings.managedCalendarInitialized === true || calendarDefaultsPending) return
+    var personalPath = managedStoreRoot + "/personal", personal = null
+    for (var i = 0; i < calendars.length; i++) if (String(calendars[i].path || "") === personalPath) personal = calendars[i]
+    if (!personal) return
+    var tracked = configuredTrackedIds().slice()
+    if (tracked.indexOf(personal.calendarId) < 0) tracked.push(personal.calendarId)
+    var patch = { managedCalendarInitialized: true, trackedCalendars: tracked }
+    if (!CalendarLogic.isWritableCalendar(calendars, settings.creationCalendar)) patch.creationCalendar = personal.calendarId
+    calendarDefaultsPending = true
+    persistSettings(patch)
+  }
+
+  function persistCreatedCalendar(calendar, makeCreationTarget) {
+    if (!calendar || !calendar.calendarId) return
+    var tracked = configuredTrackedIds().slice()
+    if (tracked.indexOf(calendar.calendarId) < 0) tracked.push(calendar.calendarId)
+    var patch = { managedCalendarInitialized: true, trackedCalendars: tracked }
+    if (makeCreationTarget && !CalendarLogic.isWritableCalendar(calendars, settings.creationCalendar)) patch.creationCalendar = calendar.calendarId
+    persistSettings(patch)
+  }
+
+  function createCalendar(name, callback) {
+    manageCalendar({ type: "createCalendar", name: String(name || "") }, "manage", function(ok, data, message) {
+      if (ok && data && data.calendar) { root.persistCreatedCalendar(data.calendar, true); root.refresh() }
+      if (callback) callback(ok, message || "")
+    })
+  }
+
+  function addUrlCalendar(name, url, callback) {
+    manageCalendar({ type: "addSubscription", name: String(name || ""), url: String(url || "") }, "manage", function(ok, data, message) {
+      if (ok && data && data.calendar) { root.persistCreatedCalendar(data.calendar, false); root.refresh() }
+      if (callback) callback(ok, message || "")
+    })
+  }
 
   function applyMutation(mutation, callback) {
     enqueue({ protocol: 1, op: "apply", storeRoots: storeRoots(), mutation: mutation }, "apply", function(ok, data, message) {
@@ -200,9 +262,10 @@ Item {
       diagnostics = Array.isArray(envelope.data.diagnostics) ? envelope.data.diagnostics : []
       snapshotReady = true
       engineError = ""
+      ensureManagedDefaults()
       checkAlerts()
       if (requestedNoCalendars && trackedIds().length > 0) Qt.callLater(refresh)
-    } else if (!ok && job.kind !== "apply") {
+    } else if (!ok && (job.kind === "snapshot" || job.kind === "doctor" || job.kind === "bootstrap")) {
       engineError = message
       if (job.kind === "snapshot" && envelope && envelope.error && envelope.error.code === "calendar_not_found") {
         calendars = []
@@ -326,15 +389,42 @@ Item {
 
   function scheduleSync() { syncDebounce.restart() }
 
+  function subscriptionErrors(ok, data, message) {
+    var errors = []
+    if (!ok) errors.push(message || "URL calendar sync failed")
+    var items = data && Array.isArray(data.diagnostics) ? data.diagnostics : []
+    items.forEach(function(item) { if (item && item.message) errors.push(String(item.message)) })
+    return errors.join("\n")
+  }
+
+  function syncUrlCalendars() {
+    if (syncRunning) return
+    manageCalendar({ type: "syncSubscriptions" }, "sync", function(ok, data, message) {
+      root.syncError = root.subscriptionErrors(ok, data, message)
+      root.refresh()
+    })
+  }
+
   function runSync(userTriggered) {
     if (syncRunning) { syncPending = true; syncUserVisible = syncUserVisible || userTriggered === true; return }
     syncError = ""
     syncUserVisible = userTriggered === true
-    if (runStructured(settings.syncCommand, { storeRoot: storeRoots()[0] || "" }, syncProc)) syncRunning = true
-    else syncUserVisible = false
+    syncRunning = true
+    manageCalendar({ type: "syncSubscriptions" }, "sync", function(ok, data, message) {
+      root.syncError = root.subscriptionErrors(ok, data, message)
+      var configuredRoots = root.configuredStoreRoots()
+      if (!runStructured(root.settings.syncCommand, { storeRoot: configuredRoots[0] || root.managedStoreRoot }, syncProc)) root.finishSync()
+    })
   }
 
   function retrySync() { runSync(true) }
+
+  function finishSync() {
+    syncRunning = false
+    syncUserVisible = false
+    refresh()
+    if (syncPending) { syncPending = false; syncDebounce.restart() }
+  }
 
   function openExternal(dateKey, occurrence) {
     var item = occurrence || {}
@@ -487,11 +577,11 @@ Item {
     id: syncProc
     stderr: StdioCollector { id: syncStderr; waitForEnd: true }
     onExited: function(exitCode) {
-      root.syncRunning = false
-      root.syncUserVisible = false
-      root.syncError = exitCode === 0 ? "" : (syncStderr.text.trim() || "Calendar Sync failed")
-      if (exitCode === 0) root.refresh()
-      if (root.syncPending) { root.syncPending = false; syncDebounce.restart() }
+      if (exitCode !== 0) {
+        var message = syncStderr.text.trim() || "Calendar Sync failed"
+        root.syncError = root.syncError ? root.syncError + "\n" + message : message
+      }
+      root.finishSync()
     }
   }
   Process {
@@ -542,6 +632,7 @@ Item {
 
   Timer { interval: 60000; repeat: true; running: true; onTriggered: root.refresh() }
   Timer { id: syncDebounce; interval: 1000; onTriggered: root.runSync(false) }
+  Timer { interval: 900000; repeat: true; running: true; onTriggered: root.syncUrlCalendars() }
   Timer {
     interval: 345600000
     repeat: true
@@ -552,7 +643,10 @@ Item {
 
   Connections {
     target: root.shell
-    function onShellConfigChanged() { root.refresh() }
+    function onShellConfigChanged() {
+      if (root.settings.managedCalendarInitialized === true) root.calendarDefaultsPending = false
+      root.refresh()
+    }
   }
 
   IpcHandler {
@@ -567,6 +661,7 @@ Item {
 
   Component.onCompleted: {
     Qt.callLater(function() { if (runtimeFile) runtimeFile.reload() })
+    Qt.callLater(function() { if (root.shell) root.bootstrapCalendars() })
   }
-  onShellChanged: if (shell) root.refresh()
+  onShellChanged: if (shell) root.bootstrapCalendars()
 }

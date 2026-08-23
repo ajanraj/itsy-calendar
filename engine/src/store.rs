@@ -9,7 +9,17 @@ use sha2::{Digest, Sha256};
 
 use crate::protocol::EngineError;
 
-const READ_ONLY_MARKER: &str = ".itsy-calendar-read-only";
+pub(crate) const READ_ONLY_MARKER: &str = ".itsy-calendar-read-only";
+pub(crate) const LOCAL_MARKER: &str = ".itsy-calendar-local";
+pub(crate) const URL_MARKER: &str = ".itsy-calendar-url";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CalendarSource {
+    External,
+    Local,
+    Url,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +30,7 @@ pub struct Calendar {
     pub name: String,
     pub writable: bool,
     pub color: String,
+    pub source: CalendarSource,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,12 +109,20 @@ pub fn discover(roots: &[String]) -> Result<(Vec<Calendar>, Vec<Diagnostic>), En
                 .unwrap_or_else(|| fallback_color(&resolved));
             let writable = !resolved.join(READ_ONLY_MARKER).exists()
                 && fs::metadata(&resolved).is_ok_and(|m| m.permissions().mode() & 0o222 != 0);
+            let source = if resolved.join(URL_MARKER).is_file() {
+                CalendarSource::Url
+            } else if resolved.join(LOCAL_MARKER).is_file() {
+                CalendarSource::Local
+            } else {
+                CalendarSource::External
+            };
             calendars.push(Calendar {
                 calendar_id: opaque_id("calendar", resolved.as_os_str().as_encoded_bytes()),
                 path: resolved,
                 name,
                 writable,
                 color,
+                source,
             });
         }
     }

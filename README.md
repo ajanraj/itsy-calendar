@@ -2,7 +2,8 @@
 
 Itsy Calendar is an Omarchy clock replacement with a local-vdir calendar
 store, a short-lived Rust calendar engine, and a pinnable calendar panel. It
-keeps Calendar Sync and remote provider credentials outside the plugin.
+creates a writable Personal calendar on first startup. CalDAV accounts and
+provider credentials remain outside the plugin.
 
 ## Prerequisites
 
@@ -10,9 +11,9 @@ keeps Calendar Sync and remote provider credentials outside the plugin.
 - `jq`, `sha256sum`, and either `curl` or `wget` for a released engine.
 - A supported `x86_64` or `aarch64` Linux machine. The engine is a static musl
   release; Cargo and Python are not runtime prerequisites.
-- A local vdir Calendar Store. `vdirsyncer` is recommended for CalDAV sync;
-  `khal` is useful for inspecting the resulting vdirs. Itsy Calendar does not
-  install, configure, or run either command.
+- `curl` for read-only HTTPS and webcal subscriptions.
+- `vdirsyncer` is recommended for CalDAV sync; `khal` is useful for inspecting
+  the resulting vdirs. Itsy Calendar does not install or configure either.
 
 For example, after configuring vdirsyncer yourself:
 
@@ -22,8 +23,11 @@ vdirsyncer sync
 khal list
 ```
 
-The panel's calendar settings accept the absolute local store roots. Sync
-failures never hide records that are already present locally.
+The panel can create more writable local calendars and add read-only HTTPS or
+webcal subscriptions. URL calendars refresh at startup, every 15 minutes, and
+when Sync Now is selected. The source URL is stored with mode `0600` inside
+Itsy Calendar's XDG data directory. Sync failures never hide records already
+present locally.
 
 For a read-only subscription, add an empty `.itsy-calendar-read-only` marker
 to its calendar directory. The sync tool can still update the directory, while
@@ -102,14 +106,17 @@ JSON response, logs only to stderr, and exits nonzero for errors. It supports:
 
 - `doctor`: discover local vdir calendars and report capabilities/diagnostics;
 - `snapshot`: inclusive-start, exclusive-end occurrence snapshots;
-- `apply`: create an item or delete one occurrence / all future occurrences.
+- `apply`: create an item or delete one occurrence / all future occurrences;
+- `manage`: ensure the Personal calendar, create local calendars, and add or
+  refresh URL subscriptions.
 
 The engine preserves date-only, floating, named-timezone, recurrence,
 detached-override, unknown-property, and malformed-item boundaries described in
 [`docs/calendar-engine-protocol.md`](docs/calendar-engine-protocol.md). It does
 not authenticate to providers, run vdirsyncer/khal, invoke a shell, or provide
-an event-edit UI. Creation requires the explicitly selected writable Creation
-Calendar.
+an event-edit UI. URL downloads execute `curl` with a fixed argument list and
+HTTPS-only redirect policy. Creation requires the explicitly selected writable
+Creation Calendar.
 
 The resident Omarchy service owns snapshots, polling, alerts, hourly sound,
 and IPC once the plugin is enabled. The bar remains presentation-only, so a
@@ -138,7 +145,7 @@ separate Command-J and Control-J both map to Ctrl on Linux.
 for example:
 
 ```json
-{"protocol":1,"ok":true,"data":{"current":"0.1.0","latest":"0.1.0","available":false}}
+{"protocol":1,"ok":true,"data":{"current":"0.2.0","latest":"0.2.0","available":false}}
 ```
 
 The UI checks every four days and on demand. An update is reviewed through
