@@ -19,12 +19,7 @@ Rectangle {
   signal createRequested()
 
   radius: Style.cornerRadius
-  color: dayData.selected ? accent
-    : eventHovered ? Util.alpha(accent, 0.18)
-    : highlightedColumn ? Util.alpha(accent, 0.08)
-    : pointer.containsMouse ? Util.alpha(foreground, 0.08) : "transparent"
-  border.width: dayData.today ? Math.max(1, Style.normalBorderWidth) : 0
-  border.color: accent
+  color: "transparent"
   opacity: dayData.inMonth ? 1 : 0.52
   activeFocusOnTab: true
   Accessible.name: Qt.formatDate(dayData.date, "dddd d MMMM yyyy") + (dots.length ? ", has events" : "")
@@ -33,6 +28,18 @@ Rectangle {
   Keys.onReturnPressed: root.selected()
   Keys.onEnterPressed: root.selected()
   Keys.onSpacePressed: root.selected()
+
+  Rectangle {
+    anchors.fill: parent
+    anchors.margins: Style.space(2)
+    radius: Math.max(0, root.radius - Style.space(2))
+    color: root.dayData.selected ? root.accent
+      : root.eventHovered ? Util.alpha(root.accent, 0.18)
+      : root.highlightedColumn ? Util.alpha(root.accent, 0.08)
+      : pointer.containsMouse ? Util.alpha(root.foreground, 0.08) : "transparent"
+    border.width: root.dayData.today ? Math.max(1, Style.normalBorderWidth) : 0
+    border.color: root.accent
+  }
 
   // Four independent segments join across adjacent cells into one outline
   // around the nominal month, without conflating it with today's ring.
