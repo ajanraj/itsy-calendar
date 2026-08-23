@@ -249,7 +249,7 @@ Item {
     else if (ctrl && !shift && !alt && event.key === Qt.Key_N) { showCreate(); event.accepted = true }
     else if (ctrl && !shift && !alt && event.key === Qt.Key_O) { if (service) service.openExternal(selectedKey, null); event.accepted = true }
     else if (ctrl && !shift && !alt && event.key === Qt.Key_Q) { confirmDisable(); event.accepted = true }
-    else if (ctrl && !shift && !alt && event.key === Qt.Key_Comma) { mode = "settings"; event.accepted = true }
+    else if (ctrl && !shift && !alt && event.key === Qt.Key_Comma) { showSettings(); event.accepted = true }
     else if (ctrl && shift && !alt && event.key === Qt.Key_T) { mode = "goto"; Qt.callLater(function() { gotoField.forceActiveFocus() }); event.accepted = true }
     else if (ctrl && alt && !shift && event.key === Qt.Key_R) { if (service) service.refresh(); event.accepted = true }
     else if (noMods && text.toLowerCase() === "w") { toggleSetting("weekNumbers"); event.accepted = true }
@@ -378,6 +378,11 @@ Item {
   }
 
   function showDetails(occurrence) { detailOccurrence = occurrence; attendeesExpanded = false; mode = "details" }
+  function showSettings() {
+    mode = "settings"
+    settingsPage.reset()
+  }
+  function showAbout() { errorMessage = "Itsy Calendar " + (manifest ? manifest.version : "") + "\nAn Omarchy-native calendar inspired by Itsycal 0.15.12."; errorDialog.opened = true }
   function copyOccurrence(occurrence) {
     if (!occurrence || copyProc.running) return
     var interval = occurrence.start.kind === "date" ? occurrence.start.value
@@ -475,7 +480,7 @@ Item {
           if (root.mode === "details") return detailsPage.implicitHeight
           if (root.mode === "create") return createColumn.implicitHeight
           if (root.mode === "goto") return gotoColumn.implicitHeight
-          if (root.mode === "settings") return settingsColumn.implicitHeight
+          if (root.mode === "settings") return settingsPage.implicitHeight
           if (root.mode === "context") return contextColumn.implicitHeight
           return calendarPage.implicitHeight
         }
@@ -604,7 +609,7 @@ Item {
                 Item { Layout.fillWidth: true }
                 Button { text: root.pinned ? "Unpin" : "Pin"; iconText: root.pinned ? "󰐃" : "󰐂"; focusable: true; onClicked: root.service.persistSettings({ pinned: !root.pinned }) }
                 Button { visible: !!root.settings.externalCalendar; text: "Calendar"; focusable: true; onClicked: if (root.service) root.service.openExternal(root.selectedKey, null) }
-                Button { text: root.service && root.service.updateAvailable ? "Options •" : "Options"; focusable: true; onClicked: root.mode = "settings" }
+                Button { text: root.service && root.service.updateAvailable ? "Options •" : "Options"; focusable: true; onClicked: root.showSettings() }
               }
 
               Rectangle {
@@ -872,66 +877,10 @@ Item {
             }
           }
 
-          Item {
-            implicitHeight: settingsScroll.implicitHeight
-            QQC.ScrollView { id: settingsScroll; anchors.fill: parent; contentWidth: availableWidth; contentHeight: settingsColumn.implicitHeight; QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff; Column { id: settingsColumn; width: settingsScroll.availableWidth; spacing: Style.space(8)
-              RowLayout {
-                width: parent.width
-                Button { text: "‹ Back"; focusable: true; onClicked: root.mode = "calendar" }
-                Text { Layout.fillWidth: true; text: "Settings"; color: Color.foreground; font.pixelSize: Style.font.title; font.bold: true }
-                Button { text: "Check for Updates"; onClicked: root.service.checkUpdate(true) }
-              }
-              RowLayout {
-                width: parent.width
-                visible: root.service && root.service.updateAvailable
-                Text { Layout.fillWidth: true; text: "Update available · " + root.service.runtimeState.update.availableVersion; color: Color.accent; font.bold: true }
-                Button { text: "Review Update"; onClicked: root.service.openUpdateFlow() }
-              }
-              Dropdown { width: parent.width; label: "Agenda"; value: String(root.settings.agendaDays || 7); options: ["0","1","2","3","4","5","6","7","14","31"]; onChanged: root.service.persistSettings({ agendaDays: Number(value) }) }
-              Dropdown { width: parent.width; label: "Calendar rows"; value: String(root.rowCount); options: ["6","7","8","9","10"]; onChanged: root.service.persistSettings({ calendarRows: Number(value) }) }
-              Dropdown { width: parent.width; label: "First weekday"; value: String(root.settings.firstWeekday); options: [{value:"-1",label:"Locale default"},{value:"0",label:"Sunday"},{value:"1",label:"Monday"},{value:"2",label:"Tuesday"},{value:"3",label:"Wednesday"},{value:"4",label:"Thursday"},{value:"5",label:"Friday"},{value:"6",label:"Saturday"}]; onChanged: root.service.persistSettings({ firstWeekday: Number(value) }) }
-              Dropdown { width: parent.width; label: "Clock icon"; value: String(root.settings.icon || "solid"); options: [{value:"solid",label:"Solid day of month"},{value:"outline",label:"Outline day of month"},{value:"calendar",label:"Calendar outline"},{value:"none",label:"No icon"}]; onChanged: root.service.persistSettings({ icon: value }) }
-              TextField { width: parent.width; text: String(root.settings.format || ""); placeholderText: "Clock pattern"; Accessible.name: "Clock pattern"; onEditingFinished: root.service.persistSettings({ format: text }) }
-              Dropdown { width: parent.width; label: "Text size"; value: String(root.settings.textSize || "small"); options: [{value:"small",label:"Small"},{value:"medium",label:"Medium"},{value:"large",label:"Large"}]; onChanged: root.service.persistSettings({ textSize: value }) }
-              Toggle { width: parent.width; label: "Show month in clock"; checked: root.settings.showMonth === true; onClicked: root.service.persistSettings({ showMonth: !checked }) }
-              Toggle { width: parent.width; label: "Show weekday in clock"; checked: root.settings.showWeekday === true; onClicked: root.service.persistSettings({ showWeekday: !checked }) }
-              Toggle { width: parent.width; label: "ISO week numbers"; checked: root.settings.weekNumbers === true; onClicked: root.service.persistSettings({ weekNumbers: !checked }) }
-              TextField { width: parent.width; text: Array.isArray(root.settings.highlightedWeekdays) ? root.settings.highlightedWeekdays.join(",") : ""; placeholderText: "Highlighted weekdays (0=Sun … 6=Sat)"; Accessible.name: "Highlighted weekdays"; onEditingFinished: root.service.persistSettings({ highlightedWeekdays: text.split(",").map(Number).filter(function(value){return value >= 0 && value <= 6}) }) }
-              Toggle { width: parent.width; label: "Event dots"; checked: root.settings.eventDots !== false; onClicked: root.service.persistSettings({ eventDots: !checked }) }
-              Toggle { width: parent.width; label: "Calendar-coloured dots"; checked: root.settings.coloredDots !== false; onClicked: root.service.persistSettings({ coloredDots: !checked }) }
-              Toggle { width: parent.width; label: "Show locations"; checked: root.settings.showLocations === true; onClicked: root.service.persistSettings({ showLocations: !checked }) }
-              Toggle { width: parent.width; label: "Show empty agenda days"; checked: root.settings.showEmptyDays === true; onClicked: root.service.persistSettings({ showEmptyDays: !checked }) }
-              Toggle { width: parent.width; label: "Hourly sound"; checked: root.settings.hourlySound === true; onClicked: root.service.persistSettings({ hourlySound: !checked }) }
-              Toggle { width: parent.width; label: "Meeting indicator"; checked: root.settings.meetingIndicator === true; onClicked: root.service.persistSettings({ meetingIndicator: !checked }) }
-              Text { text: "CALENDARS"; color: Util.alpha(Color.foreground, 0.62); font.pixelSize: Style.font.caption; font.bold: true }
-              Dropdown { width: parent.width; label: "Creation Calendar"; value: String(root.settings.creationCalendar || ""); options: root.service ? root.service.calendars.filter(function(c){return c.writable}).map(function(c){return {value:c.calendarId,label:c.name}}) : []; onChanged: root.service.persistSettings({ creationCalendar: value }) }
-              Repeater { model: root.service ? root.service.calendars : []; Toggle { required property var modelData; width: parent.width; label: modelData.name; description: modelData.writable ? "Writable" : "Read only"; checked: Array.isArray(root.settings.trackedCalendars) && root.settings.trackedCalendars.indexOf(modelData.calendarId) !== -1; onClicked: { var ids = Array.isArray(root.settings.trackedCalendars) ? root.settings.trackedCalendars.slice() : []; var i=ids.indexOf(modelData.calendarId); if(i<0) ids.push(modelData.calendarId); else ids.splice(i,1); root.service.persistSettings({trackedCalendars:ids}) } } }
-              Text { text: "ADVANCED"; color: Util.alpha(Color.foreground, 0.62); font.pixelSize: Style.font.caption; font.bold: true }
-              Toggle { width: parent.width; label: "Outline current month"; checked: root.settings.currentMonthOutline !== false; onClicked: root.service.persistSettings({ currentMonthOutline: !checked }) }
-              Toggle { width: parent.width; label: "Show event detail on hover"; checked: root.settings.detailOnHover === true; onClicked: root.service.persistSettings({ detailOnHover: !checked }) }
-              TextField { width: parent.width; text: Array.isArray(root.settings.myCalendarEmails) ? root.settings.myCalendarEmails.join(", ") : ""; placeholderText: "My calendar emails (optional, comma-separated)"; Accessible.name: "My calendar email addresses"; onEditingFinished: root.service.persistSettings({ myCalendarEmails: CalendarLogic.normalizeEmailList(text) }) }
-              Dropdown { width: parent.width; label: "Clock baseline offset"; value: String(root.settings.baselineOffset || 0); options: ["-2","-1","0","1","2"]; onChanged: root.service.persistSettings({ baselineOffset: Math.max(-2, Math.min(2, Number(value))) }) }
-              TextField { width: parent.width; text: Array.isArray(root.settings.storeRoots) ? root.settings.storeRoots.join(", ") : ""; placeholderText: "Calendar Store roots (comma-separated absolute paths)"; Accessible.name: "Calendar Store roots"; onEditingFinished: root.service.persistSettings({ storeRoots: text.split(",").map(function(v){return v.trim()}).filter(function(v){return v.charAt(0)==="/"}) }) }
-              TextField { id: externalUrlTemplate; width: parent.width; text: root.settings.externalCalendar && root.settings.externalCalendar.urlTemplate ? root.settings.externalCalendar.urlTemplate : ""; placeholderText: "External Calendar URL template (or use command below)"; Accessible.name: "External Calendar URL template"; onEditingFinished: if (text.trim() || !externalExecutable.text.trim()) root.persistExternalUrl(text) }
-              TextField { id: externalExecutable; width: parent.width; text: root.settings.externalCalendar && root.settings.externalCalendar.executable ? root.settings.externalCalendar.executable : ""; placeholderText: "External Calendar executable (or use URL above)"; Accessible.name: "External Calendar executable" }
-              TextField { id: externalArguments; width: parent.width; text: root.settings.externalCalendar ? JSON.stringify(root.settings.externalCalendar.arguments || []) : "[]"; placeholderText: "External Calendar argument array, e.g. [\"{date}\"]"; Accessible.name: "External Calendar arguments"; onEditingFinished: root.persistStructuredCommand("externalCalendar", externalExecutable.text, text) }
-              TextField { id: syncExecutable; width: parent.width; text: root.settings.syncCommand ? root.settings.syncCommand.executable : ""; placeholderText: "Calendar Sync executable"; Accessible.name: "Calendar Sync executable" }
-              TextField { id: syncArguments; width: parent.width; text: root.settings.syncCommand ? JSON.stringify(root.settings.syncCommand.arguments || []) : "[]"; placeholderText: "Calendar Sync argument array, e.g. [\"sync\"]"; Accessible.name: "Calendar Sync arguments"; onEditingFinished: root.persistStructuredCommand("syncCommand", syncExecutable.text, text) }
-              Toggle { width: parent.width; label: "Keep Join active after meetings end"; checked: root.settings.keepMeetingJoinAfterEnd === true; onClicked: root.service.persistSettings({ keepMeetingJoinAfterEnd: !checked }) }
-              Toggle { width: parent.width; label: "Check for updates every four days"; checked: root.settings.checkUpdates !== false; onClicked: root.service.persistSettings({ checkUpdates: !checked }) }
-              RowLayout {
-                width: parent.width
-                TextField { id: shortcutField; Layout.fillWidth: true; text: String(root.settings.globalShortcut || "SUPER + CTRL + ALT + D"); placeholderText: "SUPER + CTRL + ALT + D"; Accessible.name: "Global shortcut" }
-                Button { text: "Apply…"; focusable: true; onClicked: root.confirmShortcut(shortcutField.text) }
-              }
-              Text { width: parent.width; text: "Panel keys: Ctrl+J Join · Ctrl+K Remove Row · Ctrl+Shift+J Add Row · Ctrl+N New Event · Ctrl+O Open Calendar · Ctrl+, Settings · Ctrl+Shift+T Go to Date · Ctrl+Alt+R Refresh · Ctrl+Q Disable"; color: Util.alpha(Color.foreground, 0.62); wrapMode: Text.WordWrap; font.pixelSize: Style.font.caption }
-              Button { width: parent.width; text: "Go to Date"; focusable: true; onClicked: root.mode = "goto" }
-              Button { width: parent.width; text: "Sync Now"; visible: !!root.settings.syncCommand; focusable: true; onClicked: root.service.runSync(true) }
-              Button { width: parent.width; text: "Date & Time Settings"; focusable: true; onClicked: Quickshell.execDetached(["omarchy-menu-timezone"]) }
-              Button { width: parent.width; text: "Help"; focusable: true; onClicked: Quickshell.execDetached(["xdg-open", "https://www.mowglii.com/itsycal/help"]) }
-              Button { width: parent.width; text: "About Itsy Calendar"; focusable: true; onClicked: { root.errorMessage = "Itsy Calendar " + (root.manifest ? root.manifest.version : "") + "\nAn Omarchy-native calendar inspired by Itsycal 0.15.12."; errorDialog.opened = true } }
-              Button { width: parent.width; text: "Disable Itsy Calendar…"; foreground: Color.urgent; focusable: true; onClicked: root.confirmDisable() }
-            } }
+          SettingsPage {
+            id: settingsPage
+            host: root
+            maximumHeight: window.height - Style.space(84)
           }
 
           Item {
@@ -941,7 +890,7 @@ Item {
               width: parent.width
               spacing: Style.space(6)
               Text { width: parent.width; text: "Itsy Calendar"; color: Color.foreground; font.pixelSize: Style.font.title; font.bold: true }
-              Button { width: parent.width; text: "Settings"; focusable: true; onClicked: root.mode = "settings" }
+              Button { width: parent.width; text: "Settings"; focusable: true; onClicked: root.showSettings() }
               Button { width: parent.width; text: "Date & Time"; focusable: true; onClicked: { Quickshell.execDetached(["omarchy-menu-timezone"]); root.requestClose() } }
               Button { width: parent.width; text: "Disable Itsy Calendar…"; foreground: Color.urgent; focusable: true; onClicked: root.confirmDisable() }
             }
