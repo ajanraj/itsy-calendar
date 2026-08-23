@@ -212,6 +212,9 @@ fn expand_item(
         .iter()
         .filter(|event| event.recurrence_id.is_none())
         .collect();
+    if masters.is_empty() && !events.is_empty() {
+        return expand_detached_item(calendar, item_id, events, range_start, range_end, output);
+    }
     if masters.len() != 1 {
         return Err("Calendar Item must contain exactly one master VEVENT".into());
     }
@@ -283,6 +286,39 @@ fn expand_item(
                         .recurrence_id
                         .as_ref()
                         .expect("override key")
+                        .recurrence_wire(),
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn expand_detached_item(
+    calendar: &Calendar,
+    item_id: &str,
+    events: &[Event],
+    range_start: DateTime<Utc>,
+    range_end: DateTime<Utc>,
+    output: &mut Vec<Occurrence>,
+) -> Result<(), String> {
+    let uid = &events[0].uid;
+    if events.iter().any(|event| &event.uid != uid) {
+        return Err("Calendar Item contains multiple UIDs".into());
+    }
+    for event in events {
+        if event.start.instant() < range_end && event.end.instant() > range_start {
+            output.push(to_occurrence(
+                calendar,
+                item_id,
+                event,
+                &event.start,
+                &event.end,
+                Some(
+                    event
+                        .recurrence_id
+                        .as_ref()
+                        .expect("detached-only item")
                         .recurrence_wire(),
                 ),
             ));
@@ -562,6 +598,48 @@ mod tests {
                 .any(|event| event["title"] == "Moved RDATE"
                     && event["recurrenceId"] == "2026-08-20T14:00:00+01:00")
         );
+    }
+
+    #[test]
+    fn detached_only_item_snapshots_as_standalone_occurrence() {
+        let (_guard, root, calendar) = calendar_store();
+        fs::write(
+            calendar.path.join("detached-only.ics"),
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:detached-only@example\nRECURRENCE-ID:20260818T090000Z\nDTSTART:20260818T100000Z\nDTEND:20260818T110000Z\nSUMMARY:Moved occurrence\nEND:VEVENT\nEND:VCALENDAR\n",
+        )
+        .unwrap();
+        let data = snapshot(
+            &[root],
+            None,
+            "2026-08-18T00:00:00Z".parse().unwrap(),
+            "2026-08-19T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(data["occurrences"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            data["occurrences"][0]["recurrenceId"],
+            "2026-08-18T09:00:00Z"
+        );
+        assert!(data["diagnostics"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn start_remains_first_occurrence_when_until_precedes_it() {
+        let (_guard, root, calendar) = calendar_store();
+        fs::write(
+            calendar.path.join("expired-rule.ics"),
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:expired-rule@example\nDTSTART:20260818T090000Z\nDTEND:20260818T100000Z\nRRULE:FREQ=WEEKLY;UNTIL=20260817T090000Z\nSUMMARY:Last occurrence\nEND:VEVENT\nEND:VCALENDAR\n",
+        )
+        .unwrap();
+        let data = snapshot(
+            &[root],
+            None,
+            "2026-08-18T00:00:00Z".parse().unwrap(),
+            "2026-08-19T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(data["occurrences"].as_array().unwrap().len(), 1);
+        assert!(data["diagnostics"].as_array().unwrap().is_empty());
     }
 
     #[test]

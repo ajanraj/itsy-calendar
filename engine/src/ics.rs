@@ -700,26 +700,33 @@ pub fn recurrence_starts(
         } else {
             rule.clone()
         };
-        let set = recurrence_set(&event.start, &normalized_rule)?;
-        let after =
-            rrule::Tz::UTC.from_utc_datetime(&(range_start - Duration::days(400)).naive_utc());
-        let before = rrule::Tz::UTC.from_utc_datetime(&range_end.naive_utc());
-        let dates = set.after(after).before(before).all(20_000).dates;
-        if dates.len() >= 20_000 {
-            return Err("recurrence exceeds safe expansion limit".into());
-        }
-        for date in dates {
-            // The explicit start above owns the selected overlap fold. The
-            // generator uses the earlier fold as its counting placeholder.
-            if named_start_wall_matches(&event.start, &date) {
-                continue;
+        match recurrence_set(&event.start, &normalized_rule) {
+            Ok(set) => {
+                let after = rrule::Tz::UTC
+                    .from_utc_datetime(&(range_start - Duration::days(400)).naive_utc());
+                let before = rrule::Tz::UTC.from_utc_datetime(&range_end.naive_utc());
+                let dates = set.after(after).before(before).all(20_000).dates;
+                if dates.len() >= 20_000 {
+                    return Err("recurrence exceeds safe expansion limit".into());
+                }
+                for date in dates {
+                    // The explicit start above owns the selected overlap fold. The
+                    // generator uses the earlier fold as its counting placeholder.
+                    if named_start_wall_matches(&event.start, &date) {
+                        continue;
+                    }
+                    let instant = if matches!(event.start, EventTime::DateTime { tzid: None, .. }) {
+                        Utc.from_utc_datetime(&date.naive_local())
+                    } else {
+                        date.with_timezone(&Utc)
+                    };
+                    starts.push(occurrence_time(&event.start, instant)?);
+                }
             }
-            let instant = if matches!(event.start, EventTime::DateTime { tzid: None, .. }) {
-                Utc.from_utc_datetime(&date.naive_local())
-            } else {
-                date.with_timezone(&Utc)
-            };
-            starts.push(occurrence_time(&event.start, instant)?);
+            // RFC 5545 defines DTSTART as the first recurrence instance. Google can
+            // retain an older UNTIL after moving that start beyond the series bound.
+            Err(_) if recurrence_until_precedes_start(&normalized_rule, &event.start) => {}
+            Err(error) => return Err(error),
         }
     }
     starts.extend(event.rdates.iter().cloned());
@@ -732,6 +739,25 @@ pub fn recurrence_starts(
     starts.sort_by_key(EventTime::recurrence_key);
     starts.dedup_by_key(|start| start.recurrence_key());
     Ok(starts)
+}
+
+fn recurrence_until_precedes_start(rule: &str, start: &EventTime) -> bool {
+    let Some(until) = rule.split(';').find_map(|part| {
+        let (name, value) = part.split_once('=')?;
+        name.eq_ignore_ascii_case("UNTIL").then_some(value)
+    }) else {
+        return false;
+    };
+    match start {
+        EventTime::Date(start_date) => NaiveDate::parse_from_str(until, "%Y%m%d")
+            .is_ok_and(|until_date| until_date < *start_date),
+        EventTime::DateTime { instant, .. } if until.ends_with('Z') => {
+            NaiveDateTime::parse_from_str(until.trim_end_matches('Z'), "%Y%m%dT%H%M%S")
+                .is_ok_and(|until_time| Utc.from_utc_datetime(&until_time) < *instant)
+        }
+        EventTime::DateTime { local, .. } => NaiveDateTime::parse_from_str(until, "%Y%m%dT%H%M%S")
+            .is_ok_and(|until_time| until_time < *local),
+    }
 }
 
 fn recurrence_set(start: &EventTime, rule: &str) -> Result<RRuleSet, String> {
