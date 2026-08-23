@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 
+# The single-quoted strings in this file are literal source for fixture scripts.
+# shellcheck disable=SC2016
+
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -110,6 +113,9 @@ assert_eq "$(jq -r '.hypr.shortcut' "$XDG_STATE_HOME/itsy-calendar/setup.json")"
 shortcut_hash=$(sha256sum "$XDG_CONFIG_HOME/hypr/itsy-calendar.lua" | awk '{print $1}')
 if "$SETUP" shortcut 'SUPER + CTRL + ALT + D; rm -rf /' >/dev/null 2>"$TEST_ROOT/shortcut.err"; then
   fail 'shortcut accepted unsafe chord'
+fi
+if "$SETUP" shortcut 'SUPER + CTRL + D\evil' >/dev/null 2>"$TEST_ROOT/shortcut-backslash.err"; then
+  fail 'shortcut accepted a backslash'
 fi
 if "$SETUP" shortcut 'D' >/dev/null 2>"$TEST_ROOT/shortcut-no-modifier.err"; then
   fail 'shortcut accepted a chord without a modifier'

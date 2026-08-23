@@ -7,7 +7,6 @@
 set -Eeuo pipefail
 IFS=$'\n\t'
 
-SETUP_VERSION=1
 PLUGIN_ID="io.github.ajanraj.itsy-calendar"
 ENGINE_VERSION=''
 ENGINE_BINARY_NAME="itsy-calendar-engine"
@@ -62,7 +61,6 @@ restore_transaction_active=0
 restore_rollback_active=0
 restore_snapshot_initializing=0
 restore_kind=''
-restore_plugin_disabled=0
 restore_owned_shell_exists=false
 restore_owned_shell_backup=''
 restore_owned_shell_mode=600
@@ -87,11 +85,9 @@ restore_expected_fragment=''
 restore_expected_engine=''
 restore_expected_uri_desktop=''
 restore_expected_uri_default=''
-restore_expected_uri_set=0
 restore_expected_journal=''
 restore_before_uri_default=''
 restore_backup_dir=''
-restore_original_journal_status=''
 journal_recovery_dir=''
 restore_live_shell_dirty=0
 restore_live_hypr_dirty=0
@@ -775,7 +771,7 @@ validate_shortcut_chord() {
   local super_seen=false ctrl_seen=false alt_seen=false shift_seen=false
   local -a parts
   [[ -n $raw && $raw != *$'\n'* && $raw != *$'\r'* && $raw != *'"'* && $raw != *"'"* &&
-    $raw != *'\\'* && $raw != *';'* && $raw != *'`'* ]] ||
+    $raw != *\\* && $raw != *';'* && $raw != *'`'* ]] ||
     die "shortcut must be one safe Hyprland chord"
   local old_ifs=$IFS
   IFS='+' read -r -a parts <<<"$raw"
@@ -1259,7 +1255,6 @@ restore_transaction_snapshot() {
 
 begin_restore_transaction() {
   restore_kind=$1
-  restore_original_journal_status=$journal_status
   restore_live_shell_dirty=0
   restore_live_hypr_dirty=0
   restore_live_plugin_disabled=0
@@ -1278,13 +1273,11 @@ begin_restore_transaction() {
   restore_owned_uri_mode=600
   restore_expected_uri_desktop=''
   restore_expected_uri_default=''
-  restore_expected_uri_set=0
   restore_before_uri_default=''
   if [[ $uri_enabled == true ]]; then
     restore_transaction_snapshot "$uri_desktop_path" "$restore_backup_dir/uri-desktop.before" uri
     restore_before_uri_default=$(query_uri_default)
     restore_expected_uri_default=$restore_before_uri_default
-    restore_expected_uri_set=1
   fi
   restore_snapshot_initializing=0
   restore_transaction_active=1
@@ -1301,7 +1294,6 @@ restore_transaction_mark() {
     uri)
       restore_expected_uri_desktop=$(current_hash_or_absent "$uri_desktop_path")
       restore_expected_uri_default=$(query_uri_default)
-      restore_expected_uri_set=1
       return 0
       ;;
     *) die "unknown restore transaction target: $target" ;;

@@ -434,11 +434,22 @@ fn resolve_local_selected(
 }
 
 pub fn system_timezone_id() -> Result<String, String> {
+    if let Ok(value) = std::env::var("TZ")
+        && let Some(name) = iana_timezone_from_env(&value)
+    {
+        return Ok(name.to_owned());
+    }
+
     let name = iana_time_zone::get_timezone()
         .map_err(|error| format!("could not detect system IANA timezone: {error}"))?;
     Tz::from_str(&name)
         .map_err(|_| format!("detected system timezone is not an IANA identifier: {name}"))?;
     Ok(name)
+}
+
+fn iana_timezone_from_env(value: &str) -> Option<&str> {
+    let name = value.strip_prefix(':').unwrap_or(value);
+    Tz::from_str(name).is_ok().then_some(name)
 }
 
 fn local_timezone() -> Tz {
@@ -1364,6 +1375,19 @@ fn edit_master(
 mod tests {
     use super::*;
     use crate::protocol::{CreateRecurrence, Frequency};
+
+    #[test]
+    fn timezone_environment_accepts_only_iana_names() {
+        assert_eq!(
+            iana_timezone_from_env("Europe/London"),
+            Some("Europe/London")
+        );
+        assert_eq!(
+            iana_timezone_from_env(":Asia/Kolkata"),
+            Some("Asia/Kolkata")
+        );
+        assert_eq!(iana_timezone_from_env("GMT0BST,M3.5.0/1,M10.5.0"), None);
+    }
 
     #[test]
     fn named_timezone_crosses_dst() {
