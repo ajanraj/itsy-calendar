@@ -52,6 +52,7 @@ Item {
     var end = occurrence.end || { kind: "date", value: "" }
     var organizer = occurrence.organizer || {}
     var attendees = Array.isArray(occurrence.attendees) ? occurrence.attendees : []
+    var attendeeNames = attendees.map(function(person) { return person.name || person.email || "" }).filter(Boolean)
     var dateText = ""
     if (detailOccurrence) {
       dateText = start.kind === "date" ? "All day"
@@ -61,17 +62,28 @@ Item {
       present: !!detailOccurrence,
       title: String(occurrence.title || ""),
       dateText: dateText,
+      calendarName: root.calendarName(occurrence.calendarId),
+      calendarColor: root.calendarColor(occurrence.calendarId),
       location: String(occurrence.location || ""),
-      recurrenceText: occurrence.recurrence ? JSON.stringify(occurrence.recurrence) : "",
-      organizerText: occurrence.organizer ? String(organizer.name || organizer.email || "***") : "",
-      attendeesText: attendees.map(function(person) { return person.name || person.email || "***" }).join(", "),
+      locationLink: CalendarLogic.firstLink(occurrence.location),
+      recurrenceText: CalendarLogic.recurrenceSummary(occurrence.recurrence),
+      organizerText: occurrence.organizer ? String(organizer.name || organizer.email || "") : "",
+      attendeesText: attendeeNames.join("\n"),
+      attendeeCount: attendeeNames.length,
       notes: String(occurrence.notes || ""),
-      status: String(occurrence.status || ""),
-      url: String(occurrence.url || ""),
+      status: CalendarLogic.statusSummary(occurrence.status),
+      eventLink: CalendarLogic.firstLink(occurrence.url),
+      joinLink: MeetingLogic.meetingLink(occurrence),
       sourceWritable: occurrence.sourceWritable === true,
       recurrenceId: String(occurrence.recurrenceId || "")
     }
   }
+  readonly property var detailFacts: [
+    { label: "Location", value: detailView.location },
+    { label: "Repeats", value: detailView.recurrenceText },
+    { label: "Organizer", value: detailView.organizerText },
+    { label: "Status", value: detailView.status }
+  ].filter(function(item) { return !!item.value })
   readonly property string focusedScreenName: Hyprland.focusedMonitor ? String(Hyprland.focusedMonitor.name || "") : ""
   readonly property var targetScreen: {
     var screens = Quickshell.screens || []
@@ -330,6 +342,12 @@ Item {
     return Color.accent
   }
 
+  function calendarName(id) {
+    if (!service) return ""
+    for (var i = 0; i < service.calendars.length; i++) if (service.calendars[i].calendarId === id) return String(service.calendars[i].name || "")
+    return ""
+  }
+
   function persistStructuredCommand(key, executable, argumentText) {
     var path = String(executable || "").trim()
     if (!path) { var cleared = {}; cleared[key] = null; service.persistSettings(cleared); return }
@@ -452,7 +470,7 @@ Item {
       BorderSurface {
         id: panelCard
         readonly property real activePageHeight: {
-          if (root.mode === "details") return detailsColumn.implicitHeight
+          if (root.mode === "details") return detailsPage.implicitHeight
           if (root.mode === "create") return createColumn.implicitHeight
           if (root.mode === "goto") return gotoColumn.implicitHeight
           if (root.mode === "settings") return settingsColumn.implicitHeight
@@ -669,32 +687,128 @@ Item {
           }
 
           Item {
-            implicitHeight: detailsColumn.implicitHeight
-            Column {
-              id: detailsColumn; width: parent.width; spacing: Style.space(10)
-              RowLayout {
-                width: parent.width
-                Button { text: "‹ Back"; focusable: true; onClicked: root.mode = "calendar" }
-                Text { Layout.fillWidth: true; text: root.detailView.present ? (root.detailView.title || "Untitled") : ""; color: Color.foreground; font.pixelSize: Style.font.title; font.bold: true; wrapMode: Text.WordWrap }
+            id: detailsPage
+            implicitHeight: Math.min(detailsColumn.implicitHeight, window.height - Style.space(84))
+            QQC.ScrollView {
+              id: detailsScroll
+              anchors.fill: parent
+              contentWidth: availableWidth
+              contentHeight: detailsColumn.implicitHeight
+              QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff
+              Column {
+                id: detailsColumn
+                width: detailsScroll.availableWidth
+                spacing: Style.space(12)
+
+                RowLayout {
+                  width: parent.width
+                  Button { text: "‹ Back"; focusable: true; onClicked: root.mode = "calendar" }
+                  Item { Layout.fillWidth: true }
+                  Rectangle { width: Style.space(7); height: width; radius: width / 2; color: root.detailView.calendarColor }
+                  Text { text: root.detailView.calendarName.toUpperCase(); visible: text !== ""; color: Util.alpha(Color.foreground, 0.62); font.pixelSize: Style.font.caption; font.bold: true }
+                }
+
+                Text {
+                  width: parent.width
+                  text: root.detailView.present ? (root.detailView.title || "Untitled") : ""
+                  color: Color.foreground
+                  font.pixelSize: Style.font.title
+                  font.bold: true
+                  wrapMode: Text.WordWrap
+                }
+                Text { width: parent.width; text: root.detailView.dateText; color: Color.accent; wrapMode: Text.WordWrap }
+
+                Row {
+                  width: parent.width
+                  spacing: Style.space(6)
+                  Button {
+                    visible: !!root.detailView.joinLink
+                    text: "Join Meeting"
+                    bordered: true
+                    foreground: Color.accent
+                    background: Util.alpha(Color.accent, 0.12)
+                    focusable: true
+                    onClicked: root.service.openMeeting(root.detailView.joinLink)
+                  }
+                  Button {
+                    visible: !!root.detailView.locationLink && root.detailView.locationLink !== root.detailView.joinLink
+                    text: "Open Location"
+                    focusable: true
+                    onClicked: root.openUri(root.detailView.locationLink)
+                  }
+                  Button {
+                    visible: !!root.detailView.eventLink && root.detailView.eventLink !== root.detailView.joinLink && root.detailView.eventLink !== root.detailView.locationLink
+                    text: "Open Event Link"
+                    focusable: true
+                    onClicked: root.openUri(root.detailView.eventLink)
+                  }
+                }
+
+                Rectangle {
+                  visible: root.detailFacts.length > 0
+                  width: parent.width
+                  height: visible ? detailsFacts.implicitHeight + Style.space(20) : 0
+                  radius: Style.cornerRadius
+                  color: Util.alpha(Color.foreground, 0.045)
+                  Column {
+                    id: detailsFacts
+                    x: Style.space(10); y: Style.space(10)
+                    width: parent.width - Style.space(20)
+                    spacing: Style.space(10)
+                    Repeater {
+                      model: root.detailFacts
+                      Column {
+                        required property var modelData
+                        width: detailsFacts.width
+                        spacing: Style.space(2)
+                        Text { text: parent.modelData.label.toUpperCase(); color: Util.alpha(Color.foreground, 0.58); font.pixelSize: Style.font.caption; font.bold: true }
+                        Text { width: parent.width; text: parent.modelData.value; color: Color.foreground; wrapMode: Text.WordWrap }
+                      }
+                    }
+                  }
+                }
+
+                Rectangle {
+                  visible: !!root.detailView.attendeesText
+                  width: parent.width
+                  height: visible ? attendeeColumn.implicitHeight + Style.space(20) : 0
+                  radius: Style.cornerRadius
+                  color: Util.alpha(Color.foreground, 0.045)
+                  Column {
+                    id: attendeeColumn
+                    x: Style.space(10); y: Style.space(10)
+                    width: parent.width - Style.space(20)
+                    spacing: Style.space(4)
+                    Text { text: ("Attendees" + (root.detailView.attendeeCount ? " · " + root.detailView.attendeeCount : "")).toUpperCase(); color: Util.alpha(Color.foreground, 0.58); font.pixelSize: Style.font.caption; font.bold: true }
+                    Text { width: parent.width; text: root.detailView.attendeesText; color: Color.foreground; wrapMode: Text.WordWrap }
+                  }
+                }
+
+                Rectangle {
+                  visible: !!root.detailView.notes
+                  width: parent.width
+                  height: visible ? notesColumn.implicitHeight + Style.space(20) : 0
+                  radius: Style.cornerRadius
+                  color: Util.alpha(Color.foreground, 0.045)
+                  Column {
+                    id: notesColumn
+                    x: Style.space(10); y: Style.space(10)
+                    width: parent.width - Style.space(20)
+                    spacing: Style.space(4)
+                    Text { text: "NOTES"; color: Util.alpha(Color.foreground, 0.58); font.pixelSize: Style.font.caption; font.bold: true }
+                    Text { width: parent.width; text: root.detailView.notes; color: Color.foreground; wrapMode: Text.WordWrap }
+                  }
+                }
+
+                RowLayout {
+                  width: parent.width
+                  Button { text: "Copy"; focusable: true; onClicked: root.copyDetails() }
+                  Button { text: "Open in Calendar"; visible: !!root.settings.externalCalendar; focusable: true; onClicked: root.service.openExternal(root.selectedKey, root.detailOccurrence) }
+                  Item { Layout.fillWidth: true }
+                  Button { text: root.deleteRunning ? "Deleting…" : "Delete"; visible: root.detailView.sourceWritable; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDelete(root.detailOccurrence) }
+                }
+                Button { text: "Delete this and future occurrences"; visible: root.detailView.sourceWritable && !!root.detailView.recurrenceId; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDeleteFuture(root.detailOccurrence) }
               }
-              Text { width: parent.width; text: root.detailView.dateText; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: !!root.detailView.location; text: "Location · " + root.detailView.location; color: Color.foreground; wrapMode: Text.WordWrap }
-              Button { width: parent.width; visible: !!CalendarLogic.firstLink(root.detailView.location); text: "Open Location Link"; focusable: true; onClicked: root.openUri(root.detailView.location) }
-              Text { width: parent.width; visible: !!root.detailView.recurrenceText; text: "Repeats · " + root.detailView.recurrenceText; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: !!root.detailView.organizerText; text: "Organizer · " + root.detailView.organizerText; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: !!root.detailView.attendeesText; text: "Attendees · " + root.detailView.attendeesText; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: !!root.detailView.notes; text: root.detailView.notes; color: Color.foreground; wrapMode: Text.WordWrap }
-              Text { width: parent.width; visible: !!root.detailView.status; text: "Status · " + root.detailView.status; color: Color.foreground; wrapMode: Text.WordWrap }
-              Button { width: parent.width; visible: !!CalendarLogic.firstLink(root.detailView.url); text: root.detailView.url; focusable: true; Accessible.name: "Open event URL"; onClicked: root.openUri(root.detailView.url) }
-              RowLayout {
-                width: parent.width
-                Button { text: "Open in Calendar"; visible: !!root.settings.externalCalendar; focusable: true; onClicked: root.service.openExternal(root.selectedKey, root.detailOccurrence) }
-                Item { Layout.fillWidth: true }
-                Button { text: root.deleteRunning ? "Deleting…" : "Delete"; visible: root.detailView.sourceWritable; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDelete(root.detailOccurrence) }
-              }
-              Button { text: "Join Meeting"; visible: root.detailOccurrence ? MeetingLogic.joinState(root.detailOccurrence, root.today, root.settings.keepMeetingJoinAfterEnd === true).visible : false; enabled: root.detailOccurrence ? MeetingLogic.joinState(root.detailOccurrence, root.today, root.settings.keepMeetingJoinAfterEnd === true).enabled : false; focusable: true; onClicked: root.service.openMeeting(MeetingLogic.meetingLink(root.detailOccurrence)) }
-              Button { text: "Copy"; focusable: true; onClicked: root.copyDetails() }
-              Button { text: "Delete this and future occurrences"; visible: root.detailView.sourceWritable && !!root.detailView.recurrenceId; enabled: !root.deleteRunning; focusable: true; onClicked: root.askDeleteFuture(root.detailOccurrence) }
             }
           }
 

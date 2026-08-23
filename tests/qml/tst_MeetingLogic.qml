@@ -27,6 +27,17 @@ TestCase {
     verify(MeetingLogic.joinState(occurrence, new Date("2026-08-18T11:00:01Z"), true).enabled)
   }
 
+  function test_futureMeetingDoesNotExposeAnInertQuickJoinAction() {
+    var occurrence = {
+      location: "https://meet.google.com/example",
+      start: { kind: "date-time", value: "2026-08-18T10:00:00Z" },
+      end: { kind: "date-time", value: "2026-08-18T11:00:00Z" }
+    }
+    var state = MeetingLogic.joinState(occurrence, new Date("2026-08-18T09:00:00Z"), false)
+    verify(!state.visible)
+    verify(!state.enabled)
+  }
+
   function test_allDayNeverJoinable() {
     var occurrence = {
       notes: "https://meet.google.com/example",

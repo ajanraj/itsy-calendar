@@ -163,6 +163,21 @@ TestCase {
     compare(CalendarLogic.recurrenceUntil("2026-02-30", true, ""), undefined)
   }
 
+  function test_recurrenceSummaryIsHumanReadable() {
+    compare(
+      CalendarLogic.recurrenceSummary({rule:"FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;UNTIL=20260930T225959Z"}),
+      "Every 2 weeks · Tue, Thu · until 30 Sep 2026"
+    )
+    compare(CalendarLogic.recurrenceSummary({rule:"FREQ=DAILY"}), "Daily")
+    compare(CalendarLogic.recurrenceSummary(null), "")
+  }
+
+  function test_statusSummaryUsesReadableWords() {
+    compare(CalendarLogic.statusSummary("needs-action"), "Needs action")
+    compare(CalendarLogic.statusSummary("CONFIRMED"), "Confirmed")
+    compare(CalendarLogic.statusSummary(""), "")
+  }
+
   function test_timedCreateUsesLocalIanaTimezone() {
     var value = CalendarLogic.localDateTimeValue("2026-08-19 09:30", "Europe/London")
     compare(value.kind, "date-time")

@@ -31,11 +31,12 @@ function meetingLink(occurrence) {
 
 function joinState(occurrence, now, indefinite) {
   var link = meetingLink(occurrence)
-  if (!link || !occurrence || !occurrence.start || occurrence.start.kind === "date") return { link: link, visible: !!link, enabled: false }
+  if (!link || !occurrence || !occurrence.start || occurrence.start.kind === "date") return { link: link, visible: false, enabled: false }
   var start = new Date(occurrence.start.value), end = new Date(occurrence.end.value)
   var instant = now instanceof Date ? now : new Date(now)
-  if (isNaN(start.getTime()) || isNaN(end.getTime()) || isNaN(instant.getTime())) return { link: link, visible: true, enabled: false }
-  return { link: link, visible: true, enabled: instant >= new Date(start.getTime() - 930000) && (indefinite || instant <= end) }
+  if (isNaN(start.getTime()) || isNaN(end.getTime()) || isNaN(instant.getTime())) return { link: link, visible: false, enabled: false }
+  var enabled = instant >= new Date(start.getTime() - 930000) && (indefinite || instant <= end)
+  return { link: link, visible: enabled, enabled: enabled }
 }
 
 function firstJoinable(occurrences, now, indefinite) {

@@ -163,6 +163,42 @@ function recurrenceUntil(dateValue, allDay, timedValue) {
   return allDay ? dateValue : String(timedValue || "") || undefined
 }
 
+function recurrenceSummary(recurrence) {
+  var rule = recurrence && typeof recurrence.rule === "string" ? recurrence.rule : ""
+  if (!rule) return ""
+  var parts = {}
+  rule.split(";").forEach(function(part) {
+    var separator = part.indexOf("=")
+    if (separator > 0) parts[part.slice(0, separator).toUpperCase()] = part.slice(separator + 1)
+  })
+  var frequency = String(parts.FREQ || "").toUpperCase()
+  var unit = { DAILY:"day", WEEKLY:"week", MONTHLY:"month", YEARLY:"year" }[frequency]
+  if (!unit) return "Repeating event"
+  var interval = Math.max(1, Math.floor(Number(parts.INTERVAL) || 1))
+  var summary = interval === 1
+    ? { DAILY:"Daily", WEEKLY:"Weekly", MONTHLY:"Monthly", YEARLY:"Yearly" }[frequency]
+    : "Every " + interval + " " + unit + "s"
+  if (parts.BYDAY) {
+    var weekdays = { MO:"Mon", TU:"Tue", WE:"Wed", TH:"Thu", FR:"Fri", SA:"Sat", SU:"Sun" }
+    var days = parts.BYDAY.split(",").map(function(value) {
+      return weekdays[String(value).replace(/^[+-]?\d+/, "").toUpperCase()] || ""
+    }).filter(Boolean)
+    if (days.length) summary += " · " + days.join(", ")
+  }
+  var until = /^(\d{4})(\d{2})(\d{2})/.exec(String(parts.UNTIL || ""))
+  if (until) {
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    var month = months[Number(until[2]) - 1]
+    if (month) summary += " · until " + Number(until[3]) + " " + month + " " + until[1]
+  }
+  return summary
+}
+
+function statusSummary(status) {
+  var words = String(status || "").trim().toLowerCase().replace(/[-_]+/g, " ")
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : ""
+}
+
 function localDateTimeValue(value, tzid) {
   var zone = engineTimezone(tzid)
   var match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})$/.exec(String(value || "").trim())
