@@ -13,7 +13,7 @@ Item {
   property real maximumHeight: 0
   property bool advancedExpanded: false
 
-  implicitHeight: Math.min(settingsColumn.implicitHeight, maximumHeight)
+  implicitHeight: Math.min(headerColumn.implicitHeight + Style.space(10) + settingsColumn.implicitHeight, maximumHeight)
 
   function reset() {
     advancedExpanded = false
@@ -22,9 +22,28 @@ Item {
     })
   }
 
+  Column {
+    id: headerColumn
+    anchors { top: parent.top; left: parent.left; right: parent.right }
+    spacing: Style.space(10)
+
+    RowLayout {
+      width: parent.width
+      Button { text: "‹ Back"; focusable: true; onClicked: root.host.mode = "calendar" }
+      Text { Layout.fillWidth: true; text: "Settings"; color: Color.foreground; font.pixelSize: Style.font.title; font.bold: true }
+      Button { text: "Check"; tooltipText: "Check for updates"; onClicked: root.host.service.checkUpdate(true) }
+    }
+    RowLayout {
+      width: parent.width
+      visible: root.host.service && root.host.service.updateAvailable
+      Text { Layout.fillWidth: true; text: "Update available · " + root.host.service.runtimeState.update.availableVersion; color: Color.accent; font.bold: true }
+      Button { text: "Review"; onClicked: root.host.service.openUpdateFlow() }
+    }
+  }
+
   QQC.ScrollView {
     id: settingsScroll
-    anchors.fill: parent
+    anchors { top: headerColumn.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; topMargin: Style.space(10) }
     contentWidth: availableWidth
     contentHeight: settingsColumn.implicitHeight
     QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff
@@ -33,19 +52,6 @@ Item {
       id: settingsColumn
       width: settingsScroll.availableWidth
       spacing: Style.space(10)
-
-      RowLayout {
-        width: parent.width
-        Button { text: "‹ Back"; focusable: true; onClicked: root.host.mode = "calendar" }
-        Text { Layout.fillWidth: true; text: "Settings"; color: Color.foreground; font.pixelSize: Style.font.title; font.bold: true }
-        Button { text: "Check"; tooltipText: "Check for updates"; onClicked: root.host.service.checkUpdate(true) }
-      }
-      RowLayout {
-        width: parent.width
-        visible: root.host.service && root.host.service.updateAvailable
-        Text { Layout.fillWidth: true; text: "Update available · " + root.host.service.runtimeState.update.availableVersion; color: Color.accent; font.bold: true }
-        Button { text: "Review"; onClicked: root.host.service.openUpdateFlow() }
-      }
 
       SettingsSection {
         width: parent.width
