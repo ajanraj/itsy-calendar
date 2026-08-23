@@ -43,6 +43,9 @@ atomically replace files inside it.
 {"engineVersion":"0.1.0","localTimezone":"Europe/London","capabilities":{"create":true,"delete":true,"deleteOccurrence":true,"deleteFuture":true,"detachedOverrides":true,"vtimezone":true},"calendars":[{"calendarId":"opaque","path":"/absolute/vdir","name":"Personal","writable":true,"color":"#7aa2f7"}],"diagnostics":[]}
 ```
 
+A calendar containing `.itsy-calendar-read-only` reports `writable: false`
+even when its directory remains writable for an external sync tool.
+
 ## `snapshot`
 
 Request ranges are inclusive at `start`, exclusive at `end`, and expressed as

@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 
 use crate::protocol::EngineError;
 
+const READ_ONLY_MARKER: &str = ".itsy-calendar-read-only";
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_field_names)] // `calendarId` is fixed by the protocol.
@@ -94,8 +96,8 @@ pub fn discover(roots: &[String]) -> Result<(Vec<Calendar>, Vec<Diagnostic>), En
             let color = read_metadata(&resolved.join("color"))
                 .filter(|v| valid_color(v))
                 .unwrap_or_else(|| fallback_color(&resolved));
-            let writable =
-                fs::metadata(&resolved).is_ok_and(|m| m.permissions().mode() & 0o222 != 0);
+            let writable = !resolved.join(READ_ONLY_MARKER).exists()
+                && fs::metadata(&resolved).is_ok_and(|m| m.permissions().mode() & 0o222 != 0);
             calendars.push(Calendar {
                 calendar_id: opaque_id("calendar", resolved.as_os_str().as_encoded_bytes()),
                 path: resolved,
@@ -173,5 +175,18 @@ mod tests {
         symlink(outside.path(), root.path().join("escape")).unwrap();
         let (calendars, _) = discover(&[root.path().to_string_lossy().into()]).unwrap();
         assert!(calendars.is_empty());
+    }
+
+    #[test]
+    fn read_only_marker_overrides_directory_permissions() {
+        let root = tempfile::tempdir().unwrap();
+        let calendar = root.path().join("work");
+        fs::create_dir(&calendar).unwrap();
+        fs::write(calendar.join(READ_ONLY_MARKER), "").unwrap();
+
+        let (calendars, _) = discover(&[root.path().to_string_lossy().into()]).unwrap();
+
+        assert_eq!(calendars.len(), 1);
+        assert!(!calendars[0].writable);
     }
 }

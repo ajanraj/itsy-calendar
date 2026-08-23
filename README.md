@@ -25,6 +25,10 @@ khal list
 The panel's calendar settings accept the absolute local store roots. Sync
 failures never hide records that are already present locally.
 
+For a read-only subscription, add an empty `.itsy-calendar-read-only` marker
+to its calendar directory. The sync tool can still update the directory, while
+Itsy Calendar hides mutation actions and rejects writes to that calendar.
+
 ## Install and review
 
 Omarchy plugins run unsandboxed inside the long-lived `omarchy-shell` process.
