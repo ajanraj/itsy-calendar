@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls as QQC
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
@@ -22,6 +23,7 @@ Item {
   property string targetScreenName: ""
   property real anchorX: 0
   property real anchorY: 0
+  property bool hasAnchor: false
   property string selectedKey: CalendarLogic.dateKey(new Date())
   property int viewYear: new Date().getFullYear()
   property int viewMonth: new Date().getMonth()
@@ -70,9 +72,11 @@ Item {
       recurrenceId: String(occurrence.recurrenceId || "")
     }
   }
+  readonly property string focusedScreenName: Hyprland.focusedMonitor ? String(Hyprland.focusedMonitor.name || "") : ""
   readonly property var targetScreen: {
     var screens = Quickshell.screens || []
-    for (var i = 0; i < screens.length; i++) if (String(screens[i].name || "") === targetScreenName) return screens[i]
+    var requestedName = targetScreenName || focusedScreenName
+    for (var i = 0; i < screens.length; i++) if (String(screens[i].name || "") === requestedName) return screens[i]
     return screens.length ? screens[0] : null
   }
   readonly property int cellWidth: Style.space(42)
@@ -93,9 +97,17 @@ Item {
 
   function open(payloadJson) {
     var payload = payloadObject(payloadJson)
-    if (!pinned && payload.screen) targetScreenName = String(payload.screen)
-    if (!pinned && Number(payload.anchorX) >= 0) anchorX = Number(payload.anchorX)
-    if (!pinned && Number(payload.anchorY) >= 0) anchorY = Number(payload.anchorY)
+    if (!pinned) {
+      targetScreenName = payload.screen ? String(payload.screen) : focusedScreenName
+      var payloadX = Number(payload.anchorX)
+      var payloadY = Number(payload.anchorY)
+      hasAnchor = payload.anchorX !== undefined && payload.anchorY !== undefined
+        && isFinite(payloadX) && isFinite(payloadY) && payloadX >= 0 && payloadY >= 0
+      if (hasAnchor) {
+        anchorX = payloadX
+        anchorY = payloadY
+      }
+    }
     var openingKey = CalendarLogic.openingDate(CalendarLogic.dateKey(new Date()), hiddenSince, Date.now(), payload.date, selectedKey)
     if (openingKey !== selectedKey || (payload.date && CalendarLogic.parseDateKey(payload.date))) selectDate(openingKey, true)
     opened = true
@@ -143,6 +155,7 @@ Item {
       targetScreenName = requested
       anchorX = Number(payload.anchorX || 0)
       anchorY = Number(payload.anchorY || 0)
+      hasAnchor = true
       return "moved"
     }
     requestClose()
@@ -451,10 +464,12 @@ Item {
         height: Math.min(window.height - Style.space(56), activePageHeight + Style.space(28))
         x: root.barPosition === "left" ? root.barSize + Style.gapsOut
           : root.barPosition === "right" ? window.width - width - root.barSize - Style.gapsOut
-          : Math.max(Style.gapsOut, Math.min(window.width - width - Style.gapsOut, Math.round(root.anchorX - width / 2)))
+          : root.hasAnchor ? Math.max(Style.gapsOut, Math.min(window.width - width - Style.gapsOut, Math.round(root.anchorX - width / 2)))
+          : Math.round((window.width - width) / 2)
         y: root.barPosition === "bottom" ? window.height - height - root.barSize - Style.gapsOut
           : root.barPosition === "top" ? root.barSize + Style.gapsOut
-          : Math.max(Style.gapsOut, Math.min(window.height - height - Style.gapsOut, Math.round(root.anchorY - height / 2)))
+          : root.hasAnchor ? Math.max(Style.gapsOut, Math.min(window.height - height - Style.gapsOut, Math.round(root.anchorY - height / 2)))
+          : Math.round((window.height - height) / 2)
         color: Color.popups.background
         borderSpec: Border.surfaceSpec("popups", "border", Color.popups.border, Style.normalBorderWidth)
         padding: Style.space(14)
