@@ -99,19 +99,19 @@ The success result is a receipt:
 
 ## `manage`
 
-Management is limited to one absolute plugin-owned `storeRoot`. It does not
-modify other configured store roots.
+Management is limited to the plugin-owned XDG data directory. The engine
+derives this path and does not accept an arbitrary management root.
 
 Ensure the idempotent writable Personal calendar:
 
 ```json
-{"protocol":1,"op":"manage","storeRoot":"/home/me/.local/share/itsy-calendar/calendars","action":{"type":"ensureDefault"}}
+{"protocol":1,"op":"manage","action":{"type":"ensureDefault"}}
 ```
 
 Create another writable local calendar:
 
 ```json
-{"protocol":1,"op":"manage","storeRoot":"/home/me/.local/share/itsy-calendar/calendars","action":{"type":"createCalendar","name":"Projects"}}
+{"protocol":1,"op":"manage","action":{"type":"createCalendar","name":"Projects"}}
 ```
 
 Add a read-only URL subscription. Only HTTPS and webcal URLs are accepted;
@@ -120,13 +120,13 @@ argument list, limits feeds to 20 MiB, validates iCalendar data before making
 the directory visible, and never includes the source URL in diagnostics.
 
 ```json
-{"protocol":1,"op":"manage","storeRoot":"/home/me/.local/share/itsy-calendar/calendars","action":{"type":"addSubscription","name":"Holidays","url":"https://example.com/holidays.ics"}}
+{"protocol":1,"op":"manage","action":{"type":"addSubscription","name":"Holidays","url":"https://example.com/holidays.ics"}}
 ```
 
 Refresh every managed URL subscription:
 
 ```json
-{"protocol":1,"op":"manage","storeRoot":"/home/me/.local/share/itsy-calendar/calendars","action":{"type":"syncSubscriptions"}}
+{"protocol":1,"op":"manage","action":{"type":"syncSubscriptions"}}
 ```
 
 Creation responses contain the discovered calendar object. Sync returns a

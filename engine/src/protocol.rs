@@ -26,8 +26,6 @@ pub enum Request {
     },
     Manage {
         protocol: u32,
-        #[serde(rename = "storeRoot")]
-        store_root: String,
         action: ManageAction,
     },
 }

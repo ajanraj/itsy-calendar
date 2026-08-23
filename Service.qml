@@ -165,7 +165,7 @@ Item {
   function doctor(callback) { enqueue({ protocol: 1, op: "doctor", storeRoots: storeRoots() }, "doctor", callback) }
 
   function manageCalendar(action, kind, callback) {
-    enqueue({ protocol: 1, op: "manage", storeRoot: managedStoreRoot, action: action }, kind || "manage", callback)
+    enqueue({ protocol: 1, op: "manage", action: action }, kind || "manage", callback)
   }
 
   function bootstrapCalendars() {
@@ -183,21 +183,21 @@ Item {
     var personalPath = managedStoreRoot + "/personal", personal = null
     for (var i = 0; i < calendars.length; i++) if (String(calendars[i].path || "") === personalPath) personal = calendars[i]
     if (!personal) return
-    var tracked = configuredTrackedIds().slice()
-    if (tracked.indexOf(personal.calendarId) < 0) tracked.push(personal.calendarId)
-    var patch = { managedCalendarInitialized: true, trackedCalendars: tracked }
-    if (!CalendarLogic.isWritableCalendar(calendars, settings.creationCalendar)) patch.creationCalendar = personal.calendarId
     calendarDefaultsPending = true
-    persistSettings(patch)
+    persistManagedCalendar(personal, true)
   }
 
-  function persistCreatedCalendar(calendar, makeCreationTarget) {
+  function persistManagedCalendar(calendar, selectCreationTarget) {
     if (!calendar || !calendar.calendarId) return
     var tracked = configuredTrackedIds().slice()
     if (tracked.indexOf(calendar.calendarId) < 0) tracked.push(calendar.calendarId)
     var patch = { managedCalendarInitialized: true, trackedCalendars: tracked }
-    if (makeCreationTarget && !CalendarLogic.isWritableCalendar(calendars, settings.creationCalendar)) patch.creationCalendar = calendar.calendarId
+    if (selectCreationTarget) patch.creationCalendar = calendar.calendarId
     persistSettings(patch)
+  }
+
+  function persistCreatedCalendar(calendar, makeCreationTarget) {
+    persistManagedCalendar(calendar, makeCreationTarget && !CalendarLogic.isWritableCalendar(calendars, settings.creationCalendar))
   }
 
   function createCalendar(name, callback) {

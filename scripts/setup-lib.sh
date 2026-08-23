@@ -9,7 +9,7 @@ IFS=$'\n\t'
 
 SETUP_VERSION=1
 PLUGIN_ID="io.github.ajanraj.itsy-calendar"
-ENGINE_VERSION="0.2.0"
+ENGINE_VERSION=''
 ENGINE_BINARY_NAME="itsy-calendar-engine"
 STOCK_CLOCK_ID="omarchy.clock"
 ENGINE_RELEASE_REPOSITORY="https://github.com/ajanraj/itsy-calendar"
@@ -132,6 +132,7 @@ require_command() {
 
 require_setup_prerequisites() {
   require_command jq
+  load_engine_version
   require_command sha256sum
   if [[ ${register_uri_requested:-false} == true ]]; then
     require_command xdg-mime
@@ -139,6 +140,12 @@ require_setup_prerequisites() {
   if [[ -z ${engine_local_path:-} && ! -f $engine_path ]] && ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
     die "curl or wget is required for a release engine download"
   fi
+}
+
+load_engine_version() {
+  is_regular_file "$ENGINE_CHECKSUMS_MAP" || die "pinned engine checksum map is missing: $ENGINE_CHECKSUMS_MAP"
+  ENGINE_VERSION=$(jq -r '.version // empty' "$ENGINE_CHECKSUMS_MAP")
+  version_is_valid "$ENGINE_VERSION" || die "pinned engine checksum map has an invalid version"
 }
 
 is_regular_file() {
@@ -1964,10 +1971,11 @@ emit_update_error() {
 
 perform_check_update() {
   local latest response api_url
+  require_command jq
+  load_engine_version
   if [[ -n ${ITSY_CALENDAR_LATEST_VERSION:-} ]]; then
     latest=$ITSY_CALENDAR_LATEST_VERSION
   else
-    require_command jq
     api_url=${ITSY_CALENDAR_RELEASE_API_URL:-"https://api.github.com/repos/ajanraj/itsy-calendar/releases/latest"}
     if command -v curl >/dev/null 2>&1; then
       response=$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --header 'Accept: application/vnd.github+json' --output - -- "$api_url") || {

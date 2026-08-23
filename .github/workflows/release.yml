@@ -9,7 +9,6 @@ on:
       version:
         description: Release version (must match Cargo.toml and the pinned checksum map)
         required: true
-        default: '0.1.0'
 
 permissions:
   contents: write

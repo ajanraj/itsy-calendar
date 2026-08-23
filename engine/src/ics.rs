@@ -141,7 +141,19 @@ pub fn parse(input: &str) -> Result<ParsedItem, String> {
     parse_with_local_timezone(input, local_timezone())
 }
 
+pub fn validate_feed(input: &str) -> Result<(), String> {
+    parse_calendar(input, local_timezone(), false).map(|_| ())
+}
+
 fn parse_with_local_timezone(input: &str, default_timezone: Tz) -> Result<ParsedItem, String> {
+    parse_calendar(input, default_timezone, true)
+}
+
+fn parse_calendar(
+    input: &str,
+    default_timezone: Tz,
+    require_event: bool,
+) -> Result<ParsedItem, String> {
     // Normalize line endings for the structural parser without changing the mutation source.
     // calcard 0.3.9 full-document strict mode rejects valid input at `BEGIN`, so required
     // VEVENT fields and value types are validated explicitly below.
@@ -187,7 +199,7 @@ fn parse_with_local_timezone(input: &str, default_timezone: Tz) -> Result<Parsed
     if depth != 0 {
         return Err("unterminated VEVENT".into());
     }
-    if events.is_empty() {
+    if require_event && events.is_empty() {
         return Err("Calendar Item contains no VEVENT".into());
     }
     Ok(ParsedItem { events })
@@ -1416,6 +1428,13 @@ mod tests {
     #[test]
     fn malformed_event_is_rejected() {
         assert!(parse("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n").is_err());
+    }
+
+    #[test]
+    fn empty_calendar_is_a_valid_feed_but_not_a_calendar_item() {
+        let source = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n";
+        assert!(validate_feed(source).is_ok());
+        assert!(parse(source).is_err());
     }
 
     #[test]

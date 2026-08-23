@@ -7,7 +7,8 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd -P)
 DIST_DIR="$ROOT_DIR/dist"
 RELEASE_DIR="$ROOT_DIR/release"
-VERSION='0.2.0'
+VERSION=''
+MAP_FILE="$ROOT_DIR/scripts/engine-checksums.json"
 
 fail() {
   printf 'package-release: %s\n' "$*" >&2
@@ -41,9 +42,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "invalid release version: $VERSION"
 command -v jq >/dev/null 2>&1 || fail 'jq is required'
 command -v sha256sum >/dev/null 2>&1 || fail 'sha256sum is required'
+[[ -f $MAP_FILE ]] || fail "pinned checksum map is missing: $MAP_FILE"
+[[ -n $VERSION ]] || VERSION=$(jq -r '.version // empty' "$MAP_FILE")
+[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "invalid release version: $VERSION"
 [[ -d $DIST_DIR ]] || fail "artifact directory does not exist: $DIST_DIR"
 
 mkdir -p -- "$RELEASE_DIR"
@@ -62,14 +65,12 @@ printf '%s\n' "$cargo_metadata" >"$RELEASE_DIR/sbom.cargo.json"
 cargo_version=$(jq -r '.packages[] | select(.name == "itsy-calendar-engine") | .version' <<<"$cargo_metadata")
 [[ $cargo_version == "$VERSION" ]] || fail "Cargo.toml version $cargo_version does not match release version $VERSION"
 
-map_file="$ROOT_DIR/scripts/engine-checksums.json"
-[[ -f $map_file ]] || fail "pinned checksum map is missing: $map_file"
-[[ $(jq -r '.version' "$map_file") == "$VERSION" ]] || fail 'checksum map version does not match release version'
+[[ $(jq -r '.version' "$MAP_FILE") == "$VERSION" ]] || fail 'checksum map version does not match release version'
 while IFS= read -r checksum_line; do
   digest=${checksum_line%% *}
   asset=${checksum_line##*  }
   target=${asset#itsy-calendar-engine-}
-  pinned=$(jq -r --arg target "$target" '.[$target] // empty' "$map_file")
+  pinned=$(jq -r --arg target "$target" '.[$target] // empty' "$MAP_FILE")
   [[ $pinned == "$digest" ]] || fail "checksum map does not pin $target to $digest"
 done <"$RELEASE_DIR/SHA256SUMS"
 

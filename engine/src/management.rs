@@ -1,4 +1,5 @@
 use std::{
+    env,
     ffi::OsStr,
     fs::{self, OpenOptions},
     io::Write,
@@ -8,6 +9,7 @@ use std::{
 };
 
 use serde_json::json;
+use url::Url;
 use uuid::Uuid;
 
 use crate::{
@@ -22,8 +24,8 @@ const MAX_NAME_CHARS: usize = 80;
 const MAX_URL_CHARS: usize = 4096;
 const MAX_FEED_BYTES: &str = "20971520";
 
-pub fn handle(root: &str, action: ManageAction) -> Result<serde_json::Value, EngineError> {
-    let root = ensure_root(root)?;
+pub fn handle(action: ManageAction) -> Result<serde_json::Value, EngineError> {
+    let root = ensure_root(&default_root()?)?;
     match action {
         ManageAction::EnsureDefault => {
             let calendar = ensure_default(&root)?;
@@ -41,19 +43,43 @@ pub fn handle(root: &str, action: ManageAction) -> Result<serde_json::Value, Eng
     }
 }
 
-fn ensure_root(value: &str) -> Result<PathBuf, EngineError> {
-    let supplied = Path::new(value);
-    if !supplied.is_absolute() {
-        return Err(EngineError::invalid("managed store root must be absolute"));
+fn default_root() -> Result<PathBuf, EngineError> {
+    let data_home = env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(".local/share"))
+        })
+        .ok_or_else(|| {
+            EngineError::new(
+                "managed_store_unavailable",
+                "Could not locate the managed calendar directory. Set XDG_DATA_HOME or HOME.",
+                false,
+            )
+        })?;
+    if !data_home.is_absolute() {
+        return Err(EngineError::new(
+            "managed_store_unavailable",
+            "The calendar data directory must be absolute. Fix XDG_DATA_HOME or HOME.",
+            false,
+        ));
     }
-    fs::create_dir_all(supplied).map_err(io_error)?;
-    let canonical = fs::canonicalize(supplied).map_err(io_error)?;
+    Ok(data_home.join("itsy-calendar/calendars"))
+}
+
+fn ensure_root(supplied: &Path) -> Result<PathBuf, EngineError> {
+    fs::create_dir_all(supplied).map_err(io_error("create the managed calendar directory"))?;
+    let canonical =
+        fs::canonicalize(supplied).map_err(io_error("resolve the managed calendar directory"))?;
     if !canonical.is_dir() {
         return Err(EngineError::invalid(
             "managed store root must be a directory",
         ));
     }
-    fs::set_permissions(&canonical, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
+    fs::set_permissions(&canonical, fs::Permissions::from_mode(0o700))
+        .map_err(io_error("protect the managed calendar directory"))?;
     Ok(canonical)
 }
 
@@ -66,8 +92,9 @@ fn ensure_default(root: &Path) -> Result<Calendar, EngineError> {
             false,
         ));
     }
-    fs::create_dir_all(&path).map_err(io_error)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
+    fs::create_dir_all(&path).map_err(io_error("create the Personal calendar"))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+        .map_err(io_error("protect the Personal calendar"))?;
     write_metadata_if_missing(&path.join("displayname"), DEFAULT_CALENDAR_NAME)?;
     write_metadata_if_missing(&path.join(LOCAL_MARKER), "")?;
     calendar_at(root, &path)
@@ -94,18 +121,19 @@ fn add_subscription(
     let suffix = Uuid::new_v4();
     let temporary = root.join(format!(".itsy-calendar-{suffix}.tmp"));
     let target = root.join(format!("url-{suffix}"));
-    fs::create_dir(&temporary).map_err(io_error)?;
-    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
+    fs::create_dir(&temporary).map_err(io_error("create the URL calendar staging directory"))?;
+    fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700))
+        .map_err(io_error("protect the URL calendar staging directory"))?;
     let result = (|| {
         let feed = temporary.join("feed.ics");
         download_feed(curl, &url, &feed)?;
         write_metadata(&temporary.join("displayname"), &name)?;
         write_metadata(&temporary.join(READ_ONLY_MARKER), "")?;
-        write_metadata(&temporary.join(URL_MARKER), &url)?;
-        fs::rename(&temporary, &target).map_err(io_error)?;
+        write_metadata(&temporary.join(URL_MARKER), url.as_str())?;
+        fs::rename(&temporary, &target).map_err(io_error("publish the URL calendar"))?;
         fs::File::open(root)
             .and_then(|file| file.sync_all())
-            .map_err(io_error)
+            .map_err(io_error("finish publishing the URL calendar"))
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&temporary);
@@ -117,7 +145,7 @@ fn add_subscription(
 fn sync_subscriptions(root: &Path, curl: &OsStr) -> Result<serde_json::Value, EngineError> {
     let mut synced = 0;
     let mut diagnostics = Vec::new();
-    let entries = fs::read_dir(root).map_err(io_error)?;
+    let entries = fs::read_dir(root).map_err(io_error("list managed calendars"))?;
     for entry in entries.flatten() {
         let supplied = entry.path();
         let Ok(path) = fs::canonicalize(&supplied) else {
@@ -132,15 +160,16 @@ fn sync_subscriptions(root: &Path, curl: &OsStr) -> Result<serde_json::Value, En
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "URL calendar".into());
         let result = fs::read_to_string(path.join(URL_MARKER))
-            .map_err(io_error)
+            .map_err(io_error("read the URL calendar source"))
             .and_then(|value| normalize_url(&value))
             .and_then(|url| {
                 let temporary = path.join(format!(".feed-{}.tmp", Uuid::new_v4()));
                 let result = download_feed(curl, &url, &temporary).and_then(|()| {
-                    fs::rename(&temporary, path.join("feed.ics")).map_err(io_error)?;
+                    fs::rename(&temporary, path.join("feed.ics"))
+                        .map_err(io_error("replace the cached URL calendar"))?;
                     fs::File::open(&path)
                         .and_then(|file| file.sync_all())
-                        .map_err(io_error)
+                        .map_err(io_error("finish refreshing the URL calendar"))
                 });
                 if result.is_err() {
                     let _ = fs::remove_file(&temporary);
@@ -160,9 +189,10 @@ fn sync_subscriptions(root: &Path, curl: &OsStr) -> Result<serde_json::Value, En
 }
 
 fn create_local_dir(path: &Path, name: &str) -> Result<(), EngineError> {
-    fs::create_dir(path).map_err(io_error)?;
+    fs::create_dir(path).map_err(io_error("create the local calendar directory"))?;
     let result = (|| {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(io_error)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(io_error("protect the local calendar directory"))?;
         write_metadata(&path.join("displayname"), name)?;
         write_metadata(&path.join(LOCAL_MARKER), "")?;
         Ok(())
@@ -200,19 +230,22 @@ fn ensure_unique_name(root: &Path, name: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn normalize_url(value: &str) -> Result<String, EngineError> {
+fn normalize_url(value: &str) -> Result<Url, EngineError> {
     let trimmed = value.trim();
-    if trimmed.len() > MAX_URL_CHARS || trimmed.chars().any(char::is_whitespace) {
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_URL_CHARS
+        || trimmed.chars().any(char::is_whitespace)
+    {
         return Err(EngineError::invalid(
             "calendar URL must be a valid HTTPS or webcal URL",
         ));
     }
-    let url = if let Some(rest) = trimmed.strip_prefix("webcal://") {
-        format!("https://{rest}")
-    } else {
-        trimmed.to_owned()
-    };
-    if !url.starts_with("https://") || url.len() <= "https://".len() {
+    let normalized = trimmed
+        .strip_prefix("webcal://")
+        .map_or_else(|| trimmed.to_owned(), |rest| format!("https://{rest}"));
+    let url = Url::parse(&normalized)
+        .map_err(|_| EngineError::invalid("calendar URL must be a valid HTTPS or webcal URL"))?;
+    if url.scheme() != "https" || url.host_str().is_none() {
         return Err(EngineError::invalid(
             "calendar URL must be a valid HTTPS or webcal URL",
         ));
@@ -220,7 +253,7 @@ fn normalize_url(value: &str) -> Result<String, EngineError> {
     Ok(url)
 }
 
-fn download_feed(curl: &OsStr, url: &str, target: &Path) -> Result<(), EngineError> {
+fn download_feed(curl: &OsStr, url: &Url, target: &Path) -> Result<(), EngineError> {
     let output = Command::new(curl)
         .args([
             "--fail",
@@ -241,7 +274,7 @@ fn download_feed(curl: &OsStr, url: &str, target: &Path) -> Result<(), EngineErr
         ])
         .arg(target)
         .arg("--")
-        .arg(url)
+        .arg(url.as_str())
         .output()
         .map_err(|_| {
             EngineError::new(
@@ -257,7 +290,8 @@ fn download_feed(curl: &OsStr, url: &str, target: &Path) -> Result<(), EngineErr
             true,
         ));
     }
-    fs::set_permissions(target, fs::Permissions::from_mode(0o600)).map_err(io_error)?;
+    fs::set_permissions(target, fs::Permissions::from_mode(0o600))
+        .map_err(io_error("protect the downloaded URL calendar"))?;
     let source = fs::read_to_string(target).map_err(|_| {
         EngineError::new(
             "invalid_subscription",
@@ -265,7 +299,7 @@ fn download_feed(curl: &OsStr, url: &str, target: &Path) -> Result<(), EngineErr
             false,
         )
     })?;
-    ics::parse(&source).map_err(|_| {
+    ics::validate_feed(&source).map_err(|_| {
         EngineError::new(
             "invalid_subscription",
             "downloaded content is not a supported iCalendar feed",
@@ -274,11 +308,11 @@ fn download_feed(curl: &OsStr, url: &str, target: &Path) -> Result<(), EngineErr
     })?;
     fs::File::open(target)
         .and_then(|file| file.sync_all())
-        .map_err(io_error)
+        .map_err(io_error("finish downloading the URL calendar"))
 }
 
 fn calendar_at(root: &Path, requested: &Path) -> Result<Calendar, EngineError> {
-    let target = fs::canonicalize(requested).map_err(io_error)?;
+    let target = fs::canonicalize(requested).map_err(io_error("resolve the managed calendar"))?;
     let root_string = root.to_string_lossy().into_owned();
     let (calendars, _) = store::discover(&[root_string])?;
     calendars
@@ -305,25 +339,33 @@ fn write_metadata(path: &Path, value: &str) -> Result<(), EngineError> {
         .write(true)
         .create_new(true)
         .open(path)
-        .map_err(io_error)?;
-    file.write_all(value.as_bytes()).map_err(io_error)?;
-    file.write_all(b"\n").map_err(io_error)?;
-    file.sync_all().map_err(io_error)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(io_error)
+        .map_err(io_error("create calendar metadata"))?;
+    file.write_all(value.as_bytes())
+        .map_err(io_error("write calendar metadata"))?;
+    file.write_all(b"\n")
+        .map_err(io_error("write calendar metadata"))?;
+    file.sync_all()
+        .map_err(io_error("finish writing calendar metadata"))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        .map_err(io_error("protect calendar metadata"))
 }
 
-#[allow(clippy::needless_pass_by_value)]
-fn io_error(error: std::io::Error) -> EngineError {
-    EngineError::new(
-        "io_error",
-        error.to_string(),
-        matches!(
+fn io_error(action: &'static str) -> impl FnOnce(std::io::Error) -> EngineError {
+    move |error| {
+        let retryable = matches!(
             error.kind(),
             std::io::ErrorKind::Interrupted
                 | std::io::ErrorKind::WouldBlock
                 | std::io::ErrorKind::TimedOut
-        ),
-    )
+        );
+        EngineError::new(
+            "io_error",
+            format!(
+                "Could not {action}: {error}. Check calendar directory permissions and available disk space."
+            ),
+            retryable,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -360,11 +402,14 @@ mod tests {
     #[test]
     fn webcal_urls_are_normalized_and_insecure_urls_are_rejected() {
         assert_eq!(
-            normalize_url("webcal://example.com/feed.ics").unwrap(),
+            normalize_url("webcal://example.com/feed.ics")
+                .unwrap()
+                .as_str(),
             "https://example.com/feed.ics"
         );
         assert!(normalize_url("http://example.com/feed.ics").is_err());
         assert!(normalize_url("https://example.com/feed.ics\nsecret").is_err());
+        assert!(normalize_url("https://?").is_err());
     }
 
     #[test]
@@ -406,6 +451,16 @@ mod tests {
             fs::read_to_string(calendar.path.join("feed.ics"))
                 .unwrap()
                 .contains("Updated")
+        );
+
+        fs::write(&source, "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n").unwrap();
+        let result = sync_subscriptions(root.path(), curl.as_os_str()).unwrap();
+        assert_eq!(result["synced"], 1);
+        assert!(result["diagnostics"].as_array().unwrap().is_empty());
+        assert!(
+            fs::read_to_string(calendar.path.join("feed.ics"))
+                .unwrap()
+                .contains("VERSION:2.0")
         );
     }
 }

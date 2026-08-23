@@ -94,9 +94,7 @@ pub fn handle(request: Request) -> Result<serde_json::Value, EngineError> {
             mutation,
             ..
         } => apply(&store_roots, mutation),
-        Request::Manage {
-            store_root, action, ..
-        } => crate::management::handle(&store_root, action),
+        Request::Manage { action, .. } => crate::management::handle(action),
     }
 }
 
