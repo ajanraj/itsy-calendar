@@ -440,8 +440,12 @@ Item {
       BorderSurface {
         id: panelCard
         readonly property real activePageHeight: {
-          var page = contentStack.children[contentStack.currentIndex]
-          return page ? page.implicitHeight : 0
+          if (root.mode === "details") return detailsColumn.implicitHeight
+          if (root.mode === "create") return createColumn.implicitHeight
+          if (root.mode === "goto") return gotoColumn.implicitHeight
+          if (root.mode === "settings") return settingsColumn.implicitHeight
+          if (root.mode === "context") return contextColumn.implicitHeight
+          return calendarPage.implicitHeight
         }
         width: Math.min(root.panelWidth, window.width - Style.space(20))
         height: Math.min(window.height - Style.space(56), activePageHeight + Style.space(28))
@@ -726,7 +730,7 @@ Item {
 
           Item {
             implicitHeight: settingsScroll.implicitHeight
-            QQC.ScrollView { id: settingsScroll; anchors.fill: parent; QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff; Column { width: parent.width; spacing: Style.space(8)
+            QQC.ScrollView { id: settingsScroll; anchors.fill: parent; QQC.ScrollBar.horizontal.policy: QQC.ScrollBar.AlwaysOff; Column { id: settingsColumn; width: parent.width; spacing: Style.space(8)
               RowLayout {
                 width: parent.width
                 Button { text: "‹ Back"; focusable: true; onClicked: root.mode = "calendar" }
