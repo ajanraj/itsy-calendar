@@ -24,7 +24,7 @@ jobs:
           - x86_64-unknown-linux-musl
           - aarch64-unknown-linux-musl
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -37,7 +37,7 @@ jobs:
         run: |
           mkdir -p dist
           cp engine/target/${{ matrix.target }}/release/itsy-calendar-engine dist/itsy-calendar-engine-${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: engine-${{ matrix.target }}
           path: dist/itsy-calendar-engine-${{ matrix.target }}
@@ -48,9 +48,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
       - name: Flatten artifacts
@@ -63,7 +63,7 @@ jobs:
       - name: Build checksums and SBOM
         run: scripts/package-release.sh --dist flat --out release --version "$RELEASE_VERSION"
       - name: Publish GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.RELEASE_VERSION }}
           files: |
