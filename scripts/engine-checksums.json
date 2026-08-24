@@ -1,5 +1,5 @@
 {
   "version": "0.2.1",
-  "x86_64-unknown-linux-musl": "UNRELEASED",
-  "aarch64-unknown-linux-musl": "UNRELEASED"
+  "x86_64-unknown-linux-musl": "ee9327654bd9710463e6f09fafa4eb6577341073ebeb60181e3beaf5354f1b1b",
+  "aarch64-unknown-linux-musl": "5db7a4c6d959e65747d4e989c4832d3c53663e7d40c8b0d4a77c3ab416b69746"
 }
