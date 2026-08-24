@@ -111,10 +111,9 @@ JSON response, logs only to stderr, and exits nonzero for errors. It supports:
   refresh URL subscriptions.
 
 The engine preserves date-only, floating, named-timezone, recurrence,
-detached-override, unknown-property, and malformed-item boundaries described in
-[`docs/calendar-engine-protocol.md`](docs/calendar-engine-protocol.md). It does
-not authenticate to providers, run vdirsyncer/khal, invoke a shell, or provide
-an event-edit UI. URL downloads execute `curl` with a fixed argument list and
+detached-override, unknown-property, and malformed-item boundaries. It does not
+authenticate to providers, run vdirsyncer/khal, invoke a shell, or provide an
+event-edit UI. URL downloads execute `curl` with a fixed argument list and an
 HTTPS-only redirect policy. Creation requires the explicitly selected writable
 Creation Calendar.
 
@@ -191,27 +190,3 @@ specific file and journal backup before making a manual choice. Do not delete
 the journal or backup directory to force an uninstall. A transaction failure
 attempts a compare-and-swap rollback; if rollback itself encounters an edit,
 the journal is left for manual recovery and `doctor` remains non-mutating.
-
-## Development and release checks
-
-```bash
-cargo fmt --manifest-path engine/Cargo.toml --all -- --check
-cargo check --manifest-path engine/Cargo.toml --locked
-cargo clippy --manifest-path engine/Cargo.toml --all-targets --all-features --locked -- -D warnings
-cargo test --manifest-path engine/Cargo.toml --locked
-tests/setup/test_setup.sh
-scripts/validate-plugin.sh .
-```
-
-CI runs those checks plus ShellCheck, hermetic temporary HOME/XDG setup
-fixtures, and x86_64/aarch64 musl build-and-test jobs. Release jobs emit
-`SHA256SUMS` and a Cargo metadata SBOM. Release procedure:
-
-1. build both artifacts and inspect their checksums;
-2. commit those real digests to `scripts/engine-checksums.json` (never
-   `UNRELEASED` or a placeholder);
-3. tag the commit and let the release workflow rebuild and assert that the
-   tagged artifacts match the committed map.
-
-See the ADRs and the pinned Itsycal behavior reference under `docs/` for the
-product boundary and parity decisions.

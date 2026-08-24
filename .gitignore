@@ -1,6 +1,7 @@
 /target/
 /engine/target/
+/docs/
+/CONTEXT.md
 *.tmp
 *.swp
 .DS_Store
-

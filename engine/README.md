@@ -1,6 +1,6 @@
 # Itsy Calendar Engine
 
-One-shot JSON calendar boundary documented in `../docs/calendar-engine-protocol.md`.
+One-shot JSON calendar boundary used by the QML service.
 
 Doctor and snapshot results expose the detected IANA zone as `localTimezone`. On occurrence
 values, `tzid: "UTC"` is canonical UTC while `tzid: null` is floating wall time.
