@@ -75,10 +75,10 @@ Before tagging, the release candidate and a second CI build must match
 byte-for-byte; the matching digests are then committed. The workflow checks
 that the tag, source commit, package version, and those committed engine
 digests agree before it publishes anything. It also creates build-provenance
-attestations for both engine binaries. The workflow refuses to publish unless
-repository release immutability is enabled, then verifies the immutable
-release after publication. From `v0.2.1` onward, GitHub locks the tag and
-assets after that publication.
+attestations for both engine binaries. Before tagging, the release maintainer
+must verify that repository release immutability is enabled; after publication,
+the workflow verifies the resulting signed immutable release. From `v0.2.1`
+onward, GitHub locks the tag and assets after that publication.
 
 To verify the release and an engine binary:
 
