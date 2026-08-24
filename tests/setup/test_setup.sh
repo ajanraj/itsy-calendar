@@ -10,6 +10,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT_DIR=$(cd -- "$SCRIPT_DIR/../.." && pwd -P)
 SETUP="$ROOT_DIR/setup"
 FIXTURE_SHELL="$SCRIPT_DIR/fixtures/shell.json"
+SYSTEM_CURL=$(command -v curl)
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/itsy-calendar-setup.XXXXXX")
 trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
@@ -28,6 +29,15 @@ assert_absent() {
 
 assert_eq() {
   [[ $1 == "$2" ]] || fail "expected '$2', found '$1'"
+}
+
+assert_adjacent_lines() {
+  local first=$1 second=$2 file=$3
+  awk -v first="$first" -v second="$second" '
+    previous == first && $0 == second { found = 1 }
+    { previous = $0 }
+    END { exit !found }
+  ' "$file" || fail "expected adjacent arguments '$first' '$second' in $file"
 }
 
 assert_live_call() {
@@ -79,7 +89,8 @@ new_fixture() {
   export ITSY_CALENDAR_DEFAULT_SHELL_CONFIG=$FIXTURE/default-shell.json
   export ITSY_CALENDAR_SKIP_SHELL_IPC=1
   export PATH=$FIXTURE/fake-bin:/usr/bin:/bin
-  unset ITSY_CALENDAR_ENGINE_URL ITSY_CALENDAR_ENGINE_SHA256 ITSY_CALENDAR_LATEST_VERSION LIVE_FAIL_REENABLE
+  unset ITSY_CALENDAR_ENGINE_URL ITSY_CALENDAR_ENGINE_SHA256 ITSY_CALENDAR_LATEST_VERSION
+  unset ITSY_CALENDAR_RELEASE_API_URL FAKE_CURL_STATUS LIVE_FAIL_REENABLE
 }
 
 install_local() {
@@ -341,6 +352,52 @@ export ITSY_CALENDAR_LATEST_VERSION=0.2.0
 update_output=$($SETUP check-update)
 assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.2.0","latest":"0.2.0","available":false}}'
 assert_eq "$(wc -l <<<"$update_output" | tr -d ' ')" 1
+
+# Remote update checks bound connection time, total time, and response bytes.
+new_fixture remote-update
+export CURL_ARG_LOG="$FIXTURE/curl-args.log"
+export ITSY_CALENDAR_RELEASE_API_URL=https://example.com/releases/latest
+printf '%s\n' \
+  '#!/usr/bin/env bash' \
+  'printf "%s\n" "$@" >"$CURL_ARG_LOG"' \
+  'if (( ${FAKE_CURL_STATUS:-0} != 0 )); then exit "$FAKE_CURL_STATUS"; fi' \
+  'printf "%s\n" '\''{"tag_name":"v0.2.0"}'\''' >"$FIXTURE/fake-bin/curl"
+chmod 755 "$FIXTURE/fake-bin/curl"
+update_output=$($SETUP check-update)
+assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.2.0","latest":"0.2.0","available":false}}'
+assert_adjacent_lines --connect-timeout 10 "$CURL_ARG_LOG"
+assert_adjacent_lines --max-time 30 "$CURL_ARG_LOG"
+assert_adjacent_lines --max-filesize 65536 "$CURL_ARG_LOG"
+assert_adjacent_lines --proto =https "$CURL_ARG_LOG"
+assert_adjacent_lines --proto-redir =https "$CURL_ARG_LOG"
+export FAKE_CURL_STATUS=63
+if update_output=$($SETUP check-update 2>/dev/null); then
+  fail 'check-update unexpectedly accepted a downloader size-limit failure'
+fi
+assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":false,"error":{"code":"update_check_failed","message":"could not query the Itsy Calendar release endpoint","retryable":true}}'
+
+# Curl must reject an oversized engine before checksum verification or install.
+new_fixture oversized-engine
+export CURL_ARG_LOG="$FIXTURE/curl-args.log"
+export REAL_CURL="$SYSTEM_CURL"
+printf '%s\n' \
+  '#!/usr/bin/env bash' \
+  'printf "%s\n" "$@" >"$CURL_ARG_LOG"' \
+  'exec "$REAL_CURL" "$@"' >"$FIXTURE/fake-bin/curl"
+chmod 755 "$FIXTURE/fake-bin/curl"
+oversized_engine="$FIXTURE/oversized-engine"
+truncate -s 33554433 "$oversized_engine"
+export ITSY_CALENDAR_ENGINE_URL="file://$oversized_engine"
+if $SETUP install-engine >"$TEST_ROOT/oversized-engine.out" 2>"$TEST_ROOT/oversized-engine.err"; then
+  fail 'install-engine unexpectedly accepted an oversized download'
+fi
+grep -Fq 'could not download Calendar Engine' "$TEST_ROOT/oversized-engine.err"
+assert_absent "$XDG_DATA_HOME/itsy-calendar/bin/itsy-calendar-engine"
+assert_adjacent_lines --connect-timeout 10 "$CURL_ARG_LOG"
+assert_adjacent_lines --max-time 120 "$CURL_ARG_LOG"
+assert_adjacent_lines --max-filesize 33554432 "$CURL_ARG_LOG"
+assert_adjacent_lines --proto =https,file "$CURL_ARG_LOG"
+assert_adjacent_lines --proto-redir =https "$CURL_ARG_LOG"
 
 # If a rollback CAS check encounters a concurrent/missing backup, setup keeps
 # an explicit recovery-required journal and the retained transaction backup.

@@ -8,10 +8,10 @@ provider credentials remain outside the plugin.
 ## Prerequisites
 
 - Omarchy 4 with the Omarchy shell and Hyprland running.
-- `jq`, `sha256sum`, and either `curl` or `wget` for a released engine.
+- `jq`, `sha256sum`, and `curl` for engine downloads, update checks, and URL
+  calendar subscriptions.
 - A supported `x86_64` or `aarch64` Linux machine. The engine is a static musl
   release; Cargo and Python are not runtime prerequisites.
-- `curl` for read-only HTTPS and webcal subscriptions.
 - `vdirsyncer` is recommended for CalDAV sync; `khal` is useful for inspecting
   the resulting vdirs. Itsy Calendar does not install or configure either.
 

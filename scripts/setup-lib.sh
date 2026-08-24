@@ -14,6 +14,11 @@ STOCK_CLOCK_ID="omarchy.clock"
 ENGINE_RELEASE_REPOSITORY="https://github.com/ajanraj/itsy-calendar"
 URI_SCHEME="itsycal"
 ENGINE_CHECKSUMS_MAP="$SETUP_DIR/scripts/engine-checksums.json"
+DOWNLOAD_CONNECT_TIMEOUT_SECONDS=10
+ENGINE_DOWNLOAD_TIMEOUT_SECONDS=120
+ENGINE_DOWNLOAD_MAX_BYTES=33554432
+UPDATE_CHECK_TIMEOUT_SECONDS=30
+UPDATE_CHECK_MAX_BYTES=65536
 
 SETUP_DIR=${SETUP_DIR:?setup directory is required}
 
@@ -133,8 +138,8 @@ require_setup_prerequisites() {
   if [[ ${register_uri_requested:-false} == true ]]; then
     require_command xdg-mime
   fi
-  if [[ -z ${engine_local_path:-} && ! -f $engine_path ]] && ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-    die "curl or wget is required for a release engine download"
+  if [[ -z ${engine_local_path:-} && ! -f $engine_path ]]; then
+    require_command curl
   fi
 }
 
@@ -1125,13 +1130,13 @@ restore_uri_unchecked() {
 
 download_file() {
   local url=$1 target=$2
-  if command -v curl >/dev/null 2>&1; then
-    curl --fail --silent --show-error --location --proto '=https,file' --tlsv1.2 --output "$target" -- "$url"
-  elif command -v wget >/dev/null 2>&1; then
-    wget --quiet --https-only --output-document="$target" -- "$url"
-  else
-    die "curl or wget is required to download the Calendar Engine"
-  fi
+  require_command curl
+  curl --fail --silent --show-error --location \
+    --proto '=https,file' --proto-redir '=https' --tlsv1.2 \
+    --connect-timeout "$DOWNLOAD_CONNECT_TIMEOUT_SECONDS" \
+    --max-time "$ENGINE_DOWNLOAD_TIMEOUT_SECONDS" \
+    --max-filesize "$ENGINE_DOWNLOAD_MAX_BYTES" \
+    --output "$target" -- "$url"
 }
 
 engine_target_for_arch() {
@@ -1969,20 +1974,20 @@ perform_check_update() {
     latest=$ITSY_CALENDAR_LATEST_VERSION
   else
     api_url=${ITSY_CALENDAR_RELEASE_API_URL:-"https://api.github.com/repos/ajanraj/itsy-calendar/releases/latest"}
-    if command -v curl >/dev/null 2>&1; then
-      response=$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --header 'Accept: application/vnd.github+json' --output - -- "$api_url") || {
-        emit_update_error update_check_failed "could not query the Itsy Calendar release endpoint" true
-        return 1
-      }
-    elif command -v wget >/dev/null 2>&1; then
-      response=$(wget --quiet --output-document=- -- "$api_url") || {
-        emit_update_error update_check_failed "could not query the Itsy Calendar release endpoint" true
-        return 1
-      }
-    else
-      emit_update_error missing_downloader "curl or wget is required for update checks" false
+    if ! command -v curl >/dev/null 2>&1; then
+      emit_update_error missing_downloader "curl is required for update checks" false
       return 1
     fi
+    response=$(curl --fail --silent --show-error --location \
+      --proto '=https' --proto-redir '=https' --tlsv1.2 \
+      --connect-timeout "$DOWNLOAD_CONNECT_TIMEOUT_SECONDS" \
+      --max-time "$UPDATE_CHECK_TIMEOUT_SECONDS" \
+      --max-filesize "$UPDATE_CHECK_MAX_BYTES" \
+      --header 'Accept: application/vnd.github+json' \
+      --output - -- "$api_url") || {
+      emit_update_error update_check_failed "could not query the Itsy Calendar release endpoint" true
+      return 1
+    }
     if ! latest=$(jq -r '.tag_name // empty' <<<"$response"); then
       emit_update_error invalid_release "release endpoint returned invalid JSON" true
       return 1
