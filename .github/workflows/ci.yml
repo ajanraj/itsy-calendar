@@ -10,12 +10,16 @@ permissions:
 jobs:
   checks:
     name: Rust, shell, manifest, and fixture checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@032958afbdc797a9164d3bc0b56325c1308924a5 # 1.97.1
         with:
           components: rustfmt, clippy
+      - name: Validate workflow action pins
+        run: |
+          scripts/validate-workflows.sh .
+          tests/ci/test_validate_workflows.sh
       - name: Install validation tools
         run: |
           sudo apt-get update
@@ -31,10 +35,12 @@ jobs:
         run: cargo clippy --manifest-path engine/Cargo.toml --all-targets --all-features --locked -- -D warnings
       - name: Rust tests
         run: cargo test --manifest-path engine/Cargo.toml --locked
+      - name: Release packaging boundary tests
+        run: tests/ci/test_package_release.sh
       - name: Shell syntax and ShellCheck
         run: |
-          bash -n setup scripts/*.sh tests/setup/*.sh
-          shellcheck setup scripts/*.sh tests/setup/*.sh
+          bash -n setup scripts/*.sh tests/setup/*.sh tests/ci/*.sh
+          shellcheck setup scripts/*.sh tests/setup/*.sh tests/ci/*.sh
       - name: Hermetic setup tests
         run: tests/setup/test_setup.sh
       - name: Headless QML test suites
@@ -50,7 +56,7 @@ jobs:
 
   musl:
     name: ${{ matrix.target }} build and tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -58,11 +64,14 @@ jobs:
           - x86_64-unknown-linux-musl
           - aarch64-unknown-linux-musl
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@032958afbdc797a9164d3bc0b56325c1308924a5 # 1.97.1
         with:
           targets: ${{ matrix.target }}
-      - uses: taiki-e/install-action@cross
+      - uses: taiki-e/install-action@6cd13508893c0e7eab5f273c2575d3859bd7229a # v2.86.6
+        with:
+          tool: cross@0.2.5
+          fallback: none
       - name: Test target
         run: cross test --manifest-path engine/Cargo.toml --target ${{ matrix.target }} --locked
       - name: Build release target
@@ -73,7 +82,7 @@ jobs:
           cp engine/target/${{ matrix.target }}/release/itsy-calendar-engine dist/itsy-calendar-engine-${{ matrix.target }}
           sha256sum dist/itsy-calendar-engine-${{ matrix.target }} > dist/SHA256SUMS-${{ matrix.target }}
           cargo metadata --manifest-path engine/Cargo.toml --locked --format-version 1 > dist/sbom-${{ matrix.target }}.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: engine-${{ matrix.target }}
           path: dist/

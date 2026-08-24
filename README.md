@@ -67,6 +67,31 @@ override (never with an unreviewed binary):
 
 This hashes and atomically copies that file but is not a release trust path.
 
+### Release provenance
+
+Engine releases use a tag-only workflow with every action pinned to a full
+commit SHA, fixed Rust and `cross` versions, and digest-pinned build images.
+Before tagging, the release candidate and a second CI build must match
+byte-for-byte; the matching digests are then committed. The workflow checks
+that the tag, source commit, package version, and those committed engine
+digests agree before it publishes anything. It also creates build-provenance
+attestations for both engine binaries. The workflow refuses to publish unless
+repository release immutability is enabled, then verifies the immutable
+release after publication. From `v0.2.1` onward, GitHub locks the tag and
+assets after that publication.
+
+To verify the release and an engine binary:
+
+```bash
+gh release verify v0.2.1 --repo ajanraj/itsy-calendar
+gh release download v0.2.1 --repo ajanraj/itsy-calendar \
+  --pattern 'itsy-calendar-engine-x86_64-unknown-linux-musl'
+gh attestation verify ./itsy-calendar-engine-x86_64-unknown-linux-musl \
+  --repo ajanraj/itsy-calendar \
+  --signer-workflow ajanraj/itsy-calendar/.github/workflows/release.yml \
+  --source-ref refs/tags/v0.2.1
+```
+
 ### What setup changes
 
 `./setup install` performs a narrow transaction:
@@ -144,7 +169,7 @@ separate Command-J and Control-J both map to Ctrl on Linux.
 for example:
 
 ```json
-{"protocol":1,"ok":true,"data":{"current":"0.2.0","latest":"0.2.0","available":false}}
+{"protocol":1,"ok":true,"data":{"current":"0.2.1","latest":"0.2.1","available":false}}
 ```
 
 The UI checks every four days and on demand. An update is reviewed through

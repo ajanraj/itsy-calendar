@@ -4,19 +4,16 @@ on:
   push:
     tags:
       - 'v*.*.*'
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Release version (must match Cargo.toml and the pinned checksum map)
-        required: true
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   build:
     name: Build ${{ matrix.target }}
-    runs-on: ubuntu-latest
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -24,11 +21,17 @@ jobs:
           - x86_64-unknown-linux-musl
           - aarch64-unknown-linux-musl
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.ref }}
+      - uses: dtolnay/rust-toolchain@032958afbdc797a9164d3bc0b56325c1308924a5 # 1.97.1
         with:
           targets: ${{ matrix.target }}
-      - uses: taiki-e/install-action@cross
+      - uses: taiki-e/install-action@6cd13508893c0e7eab5f273c2575d3859bd7229a # v2.86.6
+        with:
+          tool: cross@0.2.5
+          fallback: none
       - name: Test target
         run: cross test --manifest-path engine/Cargo.toml --target ${{ matrix.target }} --locked
       - name: Build release target
@@ -37,37 +40,88 @@ jobs:
         run: |
           mkdir -p dist
           cp engine/target/${{ matrix.target }}/release/itsy-calendar-engine dist/itsy-calendar-engine-${{ matrix.target }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: engine-${{ matrix.target }}
           path: dist/itsy-calendar-engine-${{ matrix.target }}
           if-no-files-found: error
 
-  package:
+  publish:
     name: Package and publish checksummed release
     needs: build
-    runs-on: ubuntu-latest
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.ref }}
+      - uses: dtolnay/rust-toolchain@032958afbdc797a9164d3bc0b56325c1308924a5 # 1.97.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: dist
       - name: Flatten artifacts
         run: |
+          set -euo pipefail
           mkdir -p flat
           find dist -type f -name 'itsy-calendar-engine-*' -exec cp -- {} flat/ \;
-          version='${{ github.event.inputs.version || github.ref_name }}'
-          version=${version#v}
-          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          [[ $GITHUB_REF_TYPE == tag ]] || { printf '%s\n' 'release workflow requires a tag ref' >&2; exit 1; }
+          [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            printf 'release: invalid tag: %s\n' "$GITHUB_REF_NAME" >&2
+            exit 1
+          }
+          printf 'RELEASE_TAG=%s\n' "$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          printf 'RELEASE_VERSION=%s\n' "${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - name: Build checksums and SBOM
-        run: scripts/package-release.sh --dist flat --out release --version "$RELEASE_VERSION"
-      - name: Publish GitHub release
-        uses: softprops/action-gh-release@v3
+        run: >-
+          scripts/package-release.sh
+          --dist flat
+          --out release
+          --version "$RELEASE_VERSION"
+          --tag "$RELEASE_TAG"
+          --source-commit "$GITHUB_SHA"
+      - name: Require immutable releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          enabled=$(gh api "repos/$GITHUB_REPOSITORY/immutable-releases" --jq '.enabled')
+          [[ $enabled == true ]] || {
+            printf '%s\n' 'release: repository immutable releases must be enabled before tagging' >&2
+            exit 1
+          }
+      - name: Attest x86_64 engine provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          tag_name: v${{ env.RELEASE_VERSION }}
-          files: |
-            release/itsy-calendar-engine-x86_64-unknown-linux-musl
-            release/itsy-calendar-engine-aarch64-unknown-linux-musl
-            release/SHA256SUMS
-            release/sbom.cargo.json
+          subject-path: release/itsy-calendar-engine-x86_64-unknown-linux-musl
+      - name: Attest aarch64 engine provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/itsy-calendar-engine-aarch64-unknown-linux-musl
+      - name: Create draft release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$RELEASE_TAG"
+          --verify-tag
+          --draft
+          --title "Itsy Calendar $RELEASE_TAG"
+          --notes "Engine binaries, checksums, and SBOM for $RELEASE_TAG."
+          release/itsy-calendar-engine-x86_64-unknown-linux-musl
+          release/itsy-calendar-engine-aarch64-unknown-linux-musl
+          release/SHA256SUMS
+          release/sbom.cargo.json
+      - name: Publish immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit "$RELEASE_TAG" --draft=false
+          for attempt in {1..6}; do
+            gh release verify "$RELEASE_TAG" && exit 0
+            ((attempt < 6)) && sleep 10
+          done
+          printf 'release: immutable release verification failed for %s\n' "$RELEASE_TAG" >&2
+          exit 1

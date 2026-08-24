@@ -348,9 +348,9 @@ assert_file "$XDG_STATE_HOME/itsy-calendar/setup.json"
 
 # check-update is a machine-readable, non-mutating verb.
 new_fixture update
-export ITSY_CALENDAR_LATEST_VERSION=0.2.0
+export ITSY_CALENDAR_LATEST_VERSION=0.2.1
 update_output=$($SETUP check-update)
-assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.2.0","latest":"0.2.0","available":false}}'
+assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.2.1","latest":"0.2.1","available":false}}'
 assert_eq "$(wc -l <<<"$update_output" | tr -d ' ')" 1
 
 # Remote update checks bound connection time, total time, and response bytes.
@@ -361,10 +361,10 @@ printf '%s\n' \
   '#!/usr/bin/env bash' \
   'printf "%s\n" "$@" >"$CURL_ARG_LOG"' \
   'if (( ${FAKE_CURL_STATUS:-0} != 0 )); then exit "$FAKE_CURL_STATUS"; fi' \
-  'printf "%s\n" '\''{"tag_name":"v0.2.0"}'\''' >"$FIXTURE/fake-bin/curl"
+  'printf "%s\n" '\''{"tag_name":"v0.2.1"}'\''' >"$FIXTURE/fake-bin/curl"
 chmod 755 "$FIXTURE/fake-bin/curl"
 update_output=$($SETUP check-update)
-assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.2.0","latest":"0.2.0","available":false}}'
+assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":true,"data":{"current":"0.2.1","latest":"0.2.1","available":false}}'
 assert_adjacent_lines --connect-timeout 10 "$CURL_ARG_LOG"
 assert_adjacent_lines --max-time 30 "$CURL_ARG_LOG"
 assert_adjacent_lines --max-filesize 65536 "$CURL_ARG_LOG"
@@ -378,6 +378,15 @@ assert_eq "$(jq -c . <<<"$update_output")" '{"protocol":1,"ok":false,"error":{"c
 
 # Curl must reject an oversized engine before checksum verification or install.
 new_fixture oversized-engine
+oversized_plugin="$TEST_ROOT/oversized-plugin"
+mkdir -p "$oversized_plugin/scripts"
+cp "$ROOT_DIR/setup" "$oversized_plugin/setup"
+cp "$ROOT_DIR/scripts/setup-lib.sh" "$oversized_plugin/scripts/setup-lib.sh"
+jq -n '{
+  version: "0.2.1",
+  "x86_64-unknown-linux-musl": ("0" * 64),
+  "aarch64-unknown-linux-musl": ("0" * 64)
+}' >"$oversized_plugin/scripts/engine-checksums.json"
 export CURL_ARG_LOG="$FIXTURE/curl-args.log"
 export REAL_CURL="$SYSTEM_CURL"
 printf '%s\n' \
@@ -388,7 +397,7 @@ chmod 755 "$FIXTURE/fake-bin/curl"
 oversized_engine="$FIXTURE/oversized-engine"
 truncate -s 33554433 "$oversized_engine"
 export ITSY_CALENDAR_ENGINE_URL="file://$oversized_engine"
-if $SETUP install-engine >"$TEST_ROOT/oversized-engine.out" 2>"$TEST_ROOT/oversized-engine.err"; then
+if "$oversized_plugin/setup" install-engine >"$TEST_ROOT/oversized-engine.out" 2>"$TEST_ROOT/oversized-engine.err"; then
   fail 'install-engine unexpectedly accepted an oversized download'
 fi
 grep -Fq 'could not download Calendar Engine' "$TEST_ROOT/oversized-engine.err"

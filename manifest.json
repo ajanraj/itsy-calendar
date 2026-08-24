@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.ajanraj.itsy-calendar",
   "name": "Itsy Calendar",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": "Ajan Raj",
   "description": "A pinnable calendar, agenda, and meeting-aware replacement for the Omarchy clock",
   "kinds": ["bar-widget", "panel", "service"],
